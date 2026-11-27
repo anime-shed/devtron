@@ -1,0 +1,74 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: docker.io/library/postgres:14
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: devtron
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts:/docker-entrypoint-initdb.d/scripts:ro
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/00_init.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  nats:
+    image: docker.io/library/nats:2.10
+    command: ["-js"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+
+  dashboard:
+    image: quay.io/devtron/dashboard:daf1aa31-690-39889
+    ports:
+      - "3000:8080"
+
+  devtron:
+    image: localhost/devtron:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+      dashboard:
+        condition: service_started
+    environment:
+      CD_ENVIRONMENT: local
+      MODE: DEV
+      CASBIN_DATABASE: casbin
+      DEVTRON_DEFAULT_NAMESPACE: devtroncd
+      DEVTRON_DEX_SECRET_NAMESPACE: devtroncd
+      DEVTRON_SECRET_NAME: devtron-secret
+      DEVTRONCD_NAMESPACE: devtroncd
+      IS_INTERNAL_USE: "true"
+      LOG_LEVEL: "-1"
+      NATS_SERVER_HOST: nats:4222
+      PG_USER: postgres
+      PG_DATABASE: orchestrator
+      PG_PASSWORD: devtron
+      PG_ADDR: postgres
+      PG_PORT: "5432"
+      RUNTIME_CONFIG_LOCAL_DEV: "true"
+      USE_ARTIFACT_LISTING_API_V2: "true"
+      USE_CASBIN_V2: "true"
+      DASHBOARD_HOST: dashboard
+      DASHBOARD_PORT: "8080"
+      KUBECONFIG: /home/devtron/.kube/config
+    ports:
+      - "8080:8080"
+    volumes:
+      - type: bind
+        source: ${KUBECONFIG:-./kubeconfig}
+        target: /home/devtron/.kube/config
+        read_only: true
+
+volumes:
+  pgdata:
