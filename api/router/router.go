@@ -100,6 +100,7 @@ type MuxRouter struct {
 	coreAppRouter                      CoreAppRouter
 	helmAppRouter                      client.HelmAppRouter
 	k8sApplicationRouter               application.K8sApplicationRouter
+	secretSearchRouter                 SecretSearchRouter
 	pProfRouter                        PProfRouter
 	deploymentConfigRouter             deployment.DeploymentConfigRouter
 	dashboardTelemetryRouter           dashboardEvent.DashboardTelemetryRouter
@@ -144,7 +145,7 @@ func NewMuxRouter(logger *zap.SugaredLogger,
 	policyRouter PolicyRouter, gitOpsConfigRouter GitOpsConfigRouter, dashboardRouter dashboard.DashboardRouter, attributesRouter AttributesRouter, userAttributesRouter UserAttributesRouter,
 	commonRouter CommonRouter, grafanaRouter GrafanaRouter, ssoLoginRouter sso.SsoLoginRouter, telemetryRouter TelemetryRouter, telemetryWatcher telemetry.TelemetryEventClient, bulkUpdateRouter BulkUpdateRouter, webhookListenerRouter WebhookListenerRouter, appRouter app.AppRouter,
 	coreAppRouter CoreAppRouter, helmAppRouter client.HelmAppRouter, k8sApplicationRouter application.K8sApplicationRouter,
-	pProfRouter PProfRouter, deploymentConfigRouter deployment.DeploymentConfigRouter, dashboardTelemetryRouter dashboardEvent.DashboardTelemetryRouter,
+	secretSearchRouter SecretSearchRouter, pProfRouter PProfRouter, deploymentConfigRouter deployment.DeploymentConfigRouter, dashboardTelemetryRouter dashboardEvent.DashboardTelemetryRouter,
 	commonDeploymentRouter appStoreDeployment.CommonDeploymentRouter, externalLinkRouter externalLink.ExternalLinkRouter,
 	globalPluginRouter GlobalPluginRouter, moduleRouter module.ModuleRouter,
 	serverRouter server.ServerRouter, apiTokenRouter apiToken.ApiTokenRouter,
@@ -205,6 +206,7 @@ func NewMuxRouter(logger *zap.SugaredLogger,
 		coreAppRouter:                      coreAppRouter,
 		helmAppRouter:                      helmAppRouter,
 		k8sApplicationRouter:               k8sApplicationRouter,
+		secretSearchRouter:                 secretSearchRouter,
 		pProfRouter:                        pProfRouter,
 		deploymentConfigRouter:             deploymentConfigRouter,
 		dashboardTelemetryRouter:           dashboardTelemetryRouter,
@@ -386,6 +388,7 @@ func (r MuxRouter) Init() {
 
 	k8sApp := r.Router.PathPrefix("/orchestrator/k8s").Subrouter()
 	r.k8sApplicationRouter.InitK8sApplicationRouter(k8sApp)
+	r.secretSearchRouter.InitSecretSearchRouter(k8sApp)
 
 	pProfListenerRouter := r.Router.PathPrefix("/orchestrator/debug/pprof").Subrouter()
 	r.pProfRouter.initPProfRouter(pProfListenerRouter)

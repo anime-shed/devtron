@@ -17,8 +17,6 @@
 package pipeline
 
 import (
-	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,11 +25,9 @@ import (
 	"github.com/devtron-labs/devtron/internal/sql/repository/chartConfig"
 	"github.com/devtron-labs/devtron/internal/util"
 	chartRepoRepository "github.com/devtron-labs/devtron/pkg/chartRepo/repository"
-	clusterBean "github.com/devtron-labs/devtron/pkg/cluster/bean"
 	repository3 "github.com/devtron-labs/devtron/pkg/cluster/environment/repository"
 	"github.com/devtron-labs/devtron/pkg/commonService"
 	history2 "github.com/devtron-labs/devtron/pkg/deployment/manifest/configMapAndSecret"
-	k8sCommon "github.com/devtron-labs/devtron/pkg/k8s"
 	"github.com/devtron-labs/devtron/pkg/pipeline/bean"
 	"github.com/devtron-labs/devtron/pkg/pipeline/history/repository"
 	"github.com/devtron-labs/devtron/pkg/sql"
@@ -39,11 +35,9 @@ import (
 	util2 "github.com/devtron-labs/devtron/util"
 	"github.com/go-pg/pg"
 	"go.uber.org/zap"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -73,8 +67,6 @@ type ConfigMapService interface {
 	CMGlobalDelete(name string, id int, userId int32) (bool, error)
 	CMEnvironmentDelete(name string, id int, userId int32) (bool, error)
 
-	SearchSecretsGlobally(searchQuery string) ([]*bean.SecretSearchResult, error)
-	SearchClusterSecrets(searchQuery string, clusters []*clusterBean.ClusterBean) []*bean.SecretSearchResult
 	CSGlobalDelete(name string, id int, userId int32) (bool, error)
 	CSEnvironmentDelete(name string, id int, userId int32) (bool, error)
 
@@ -108,7 +100,6 @@ type ConfigMapServiceImpl struct {
 	configMapHistoryService  history2.ConfigMapHistoryService
 	environmentRepository    repository3.EnvironmentRepository
 	scopedVariableManager    variables.ScopedVariableCMCSManager
-	k8sCommonService         k8sCommon.K8sCommonService
 }
 
 func NewConfigMapServiceImpl(chartRepository chartRepoRepository.ChartRepository,
@@ -120,7 +111,6 @@ func NewConfigMapServiceImpl(chartRepository chartRepoRepository.ChartRepository
 	commonService commonService.CommonService, appRepository app.AppRepository,
 	configMapHistoryService history2.ConfigMapHistoryService, environmentRepository repository3.EnvironmentRepository,
 	scopedVariableManager variables.ScopedVariableCMCSManager,
-	k8sCommonService k8sCommon.K8sCommonService,
 ) *ConfigMapServiceImpl {
 	return &ConfigMapServiceImpl{
 		chartRepository:          chartRepository,
@@ -134,7 +124,6 @@ func NewConfigMapServiceImpl(chartRepository chartRepoRepository.ChartRepository
 		configMapHistoryService:  configMapHistoryService,
 		environmentRepository:    environmentRepository,
 		scopedVariableManager:    scopedVariableManager,
-		k8sCommonService:         k8sCommonService,
 	}
 }
 
@@ -1427,111 +1416,6 @@ func (impl ConfigMapServiceImpl) CSGlobalFetchForEdit(name string, id int) (*bea
 	return configDataRequest, nil
 }
 
-func (impl ConfigMapServiceImpl) SearchSecretsGlobally(searchQuery string) ([]*bean.SecretSearchResult, error) {
-	rows, err := impl.configMapRepository.SearchSecretsGlobally()
-	if err != nil {
-		impl.logger.Errorw("error searching secrets globally", "err", err, "query", searchQuery)
-		return nil, err
-	}
-	query := strings.ToLower(searchQuery)
-	var results []*bean.SecretSearchResult
-	for _, row := range rows {
-		keys := matchSecretData(row.SecretData, row.Name, query)
-		if searchQuery != "" && len(keys) == 0 {
-			continue
-		}
-		results = append(results, &bean.SecretSearchResult{
-			Id:            row.Id,
-			AppId:         row.AppId,
-			EnvironmentId: row.EnvironmentId,
-			Name:          row.Name,
-			MatchedKeys:   keys,
-			Source:        "devtron",
-		})
-	}
-	return results, nil
-}
-
-// SearchClusterSecrets lists Secrets on every given cluster and matches name, key, or decoded value.
-// A cluster that cannot be listed is skipped; other clusters still return.
-func (impl ConfigMapServiceImpl) SearchClusterSecrets(searchQuery string, clusters []*clusterBean.ClusterBean) []*bean.SecretSearchResult {
-	query := strings.ToLower(searchQuery)
-	var results []*bean.SecretSearchResult
-	for _, cluster := range clusters {
-		if cluster == nil || cluster.IsVirtualCluster || cluster.ErrorInConnecting != "" {
-			continue
-		}
-		_, v1Client, err := impl.k8sCommonService.GetCoreClientByClusterId(cluster.Id)
-		if err != nil {
-			impl.logger.Errorw("error getting cluster client for secret search", "clusterId", cluster.Id, "err", err)
-			continue
-		}
-		secretList, err := v1Client.Secrets("").List(context.Background(), metav1.ListOptions{})
-		if err != nil {
-			impl.logger.Errorw("error listing cluster secrets", "clusterId", cluster.Id, "err", err)
-			continue
-		}
-		for i := range secretList.Items {
-			secret := &secretList.Items[i]
-			var keys []string
-			nameHit := query == "" || strings.Contains(strings.ToLower(secret.Name), query)
-			for key, raw := range secret.Data {
-				plain := string(raw)
-				if query == "" || strings.Contains(strings.ToLower(key), query) || strings.Contains(strings.ToLower(plain), query) {
-					keys = append(keys, key)
-				}
-			}
-			if !nameHit && len(keys) == 0 {
-				continue
-			}
-			results = append(results, &bean.SecretSearchResult{
-				Name:        secret.Name,
-				ClusterId:   cluster.Id,
-				ClusterName: cluster.ClusterName,
-				Namespace:   secret.Namespace,
-				MatchedKeys: keys,
-				Source:      "cluster",
-			})
-		}
-	}
-	return results
-}
-
-// matchSecretData returns keys whose name or decoded value contains query (case-insensitive).
-// query "" matches the secret name only and returns no keys.
-func matchSecretData(secretJSON, secretName, query string) []string {
-	if query == "" {
-		return nil
-	}
-	var secrets struct {
-		ConfigData []*bean.ConfigData `json:"secrets"`
-	}
-	if err := json.Unmarshal([]byte(secretJSON), &secrets); err != nil {
-		return nil
-	}
-	var keys []string
-	for _, item := range secrets.ConfigData {
-		if item == nil || item.Name != secretName || len(item.Data) == 0 {
-			continue
-		}
-		dataMap := make(map[string]string)
-		if err := json.Unmarshal(item.Data, &dataMap); err != nil {
-			continue
-		}
-		nameHit := strings.Contains(strings.ToLower(secretName), query)
-		for key, value := range dataMap {
-			plain := value
-			if decoded, err := base64.StdEncoding.DecodeString(value); err == nil {
-				plain = string(decoded)
-			}
-			if nameHit || strings.Contains(strings.ToLower(key), query) || strings.Contains(strings.ToLower(plain), query) {
-				keys = append(keys, key)
-			}
-		}
-	}
-	return keys
-}
-
 func (impl ConfigMapServiceImpl) CSEnvironmentFetchForEdit(name string, id int, appId int, envId int) (*bean.ConfigDataRequest, error) {
 	configDataRequest := &bean.ConfigDataRequest{}
 	configsList := &bean.SecretsList{}
@@ -1623,21 +1507,13 @@ func (impl ConfigMapServiceImpl) validateConfigDataForSecretsOnly(configData *be
 			impl.logger.Errorw("error while unmarshalling secret data ", "error", err)
 			return false, err
 		}
-		// dataEncoded=false (default) is plain text. Always encode it.
-		// dataEncoded=true means the caller already sent standard base64; reject anything that is not.
-		if !configData.DataEncoded {
-			for key, value := range dataMap {
-				dataMap[key] = base64.StdEncoding.EncodeToString([]byte(value))
-			}
-		} else if err := util2.ValidateEncodedDataByDecoding(dataMap); err != nil {
-			return false, fmt.Errorf("dataEncoded is true but secret value is not valid base64: %w", err)
-		}
-		updatedData, err := json.Marshal(dataMap)
+		err = util2.ValidateEncodedDataByDecoding(dataMap)
 		if err != nil {
-			impl.logger.Errorw("error while marshaling secret data", "error", err)
-			return false, err
+			impl.logger.Errorw("error in decoding secret data", "error", err)
+			return false, util.DefaultApiError().WithHttpStatusCode(http.StatusUnprocessableEntity).WithCode(strconv.Itoa(http.StatusUnprocessableEntity)).
+				WithUserMessage("error in decoding data, make sure the secret data is encoded properly").
+				WithInternalMessage("error in decoding data, make sure the secret data is encoded properly")
 		}
-		configData.Data = updatedData
 	}
 	if configData.IsESOExternalSecretType() {
 		if !configData.External {
@@ -1659,11 +1535,6 @@ func (impl ConfigMapServiceImpl) validateConfigDataForSecretsOnly(configData *be
 }
 
 func (impl ConfigMapServiceImpl) updateConfigData(configData *bean.ConfigData, syncRequest *bean.BulkPatchRequest) (*bean.ConfigData, error) {
-	// secrets: valueEncoded=false (default) is plain text, encode it.
-	// valueEncoded=true keeps the value as already-encoded base64.
-	if syncRequest.Type == "CS" && syncRequest.PatchAction != 3 && !syncRequest.ValueEncoded {
-		syncRequest.Value = base64.StdEncoding.EncodeToString([]byte(syncRequest.Value))
-	}
 	dataMap := make(map[string]string)
 	var updatedData json.RawMessage
 	if configData.Data != nil {

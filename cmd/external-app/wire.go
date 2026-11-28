@@ -275,6 +275,13 @@ func InitializeApp() (*App, error) {
 		restHandler.NewCommonRestHandlerImpl,
 		wire.Bind(new(restHandler.CommonRestHandler), new(*restHandler.CommonRestHandlerImpl)),
 
+		pipeline.NewSecretSearchServiceImpl,
+		wire.Bind(new(pipeline.SecretSearchService), new(*pipeline.SecretSearchServiceImpl)),
+		restHandler.NewSecretSearchRestHandlerImpl,
+		wire.Bind(new(restHandler.SecretSearchRestHandler), new(*restHandler.SecretSearchRestHandlerImpl)),
+		router.NewSecretSearchRouterImpl,
+		wire.Bind(new(router.SecretSearchRouter), new(*router.SecretSearchRouterImpl)),
+
 		commonService.NewCommonBaseServiceImpl,
 		wire.Bind(new(commonService.CommonService), new(*commonService.CommonBaseServiceImpl)),
 

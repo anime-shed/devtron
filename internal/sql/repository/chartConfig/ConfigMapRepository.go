@@ -40,7 +40,6 @@ type ConfigMapRepository interface {
 	GetByAppIdAndEnvIdEnvLevel(appId int, envId int) (*ConfigMapEnvModel, error)
 	GetEnvLevelByAppId(appId int) ([]*ConfigMapEnvModel, error)
 	GetConfigNamesForAppAndEnvLevel(appId int, envId int) ([]bean.ConfigNameAndType, error)
-	SearchSecretsGlobally() ([]*bean.SecretSearchResult, error)
 }
 
 type ConfigModel interface {
@@ -157,76 +156,6 @@ func (impl ConfigMapRepositoryImpl) GetAllAppLevel() ([]ConfigMapAppModel, error
 	var models []ConfigMapAppModel
 	err := impl.dbConnection.Model(&models).Select()
 	return models, err
-}
-
-func (impl ConfigMapRepositoryImpl) SearchSecretsGlobally() ([]*bean.SecretSearchResult, error) {
-	var results []*bean.SecretSearchResult
-
-	// Load every secret row. Key and decoded-value matching happens in the service;
-	// SQL ILIKE cannot see inside base64 and false-matches on JSON syntax.
-	appLevelQuery := impl.dbConnection.
-		Model().
-		Table(ConfigMapAppLevel).
-		Column("id").
-		Column("app_id").
-		Column("secret_data").
-		ColumnExpr("json_array_elements(CASE WHEN (secret_data::json->'secrets')::TEXT != 'null' THEN (secret_data::json->'secrets') ELSE '[]' END )->>'name' AS name").
-		Where("secret_data IS NOT NULL AND secret_data != ''")
-
-	var appResults []struct {
-		Id         int
-		AppId      int
-		Name       string
-		SecretData string
-	}
-	if err := appLevelQuery.Select(&appResults); err != nil && err != pg.ErrNoRows {
-		impl.Logger.Errorw("error searching app-level secrets", "err", err)
-		return nil, err
-	}
-
-	for _, r := range appResults {
-		results = append(results, &bean.SecretSearchResult{
-			Id:            r.Id,
-			AppId:         r.AppId,
-			EnvironmentId: 0,
-			Name:          r.Name,
-			SecretData:    r.SecretData,
-		})
-	}
-
-	envLevelQuery := impl.dbConnection.
-		Model().
-		Table(ConfigMapEnvLevel).
-		Column("id").
-		Column("app_id").
-		Column("environment_id").
-		Column("secret_data").
-		ColumnExpr("json_array_elements(CASE WHEN (secret_data::json->'secrets')::TEXT != 'null' THEN (secret_data::json->'secrets') ELSE '[]' END )->>'name' AS name").
-		Where("secret_data IS NOT NULL AND secret_data != ''")
-
-	var envResults []struct {
-		Id            int
-		AppId         int
-		EnvironmentId int
-		Name          string
-		SecretData    string
-	}
-	if err := envLevelQuery.Select(&envResults); err != nil && err != pg.ErrNoRows {
-		impl.Logger.Errorw("error searching env-level secrets", "err", err)
-		return nil, err
-	}
-
-	for _, r := range envResults {
-		results = append(results, &bean.SecretSearchResult{
-			Id:            r.Id,
-			AppId:         r.AppId,
-			EnvironmentId: r.EnvironmentId,
-			Name:          r.Name,
-			SecretData:    r.SecretData,
-		})
-	}
-
-	return results, nil
 }
 
 func (impl ConfigMapRepositoryImpl) UpdateAppLevel(model *ConfigMapAppModel) (*ConfigMapAppModel, error) {

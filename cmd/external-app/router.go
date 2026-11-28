@@ -64,6 +64,7 @@ type MuxRouter struct {
 	helmAppRouter            client.HelmAppRouter
 	environmentRouter        cluster.EnvironmentRouter
 	k8sApplicationRouter     application.K8sApplicationRouter
+	secretSearchRouter       router.SecretSearchRouter
 	chartRepositoryRouter    chartRepo.ChartRepositoryRouter
 	appStoreDiscoverRouter   appStoreDiscover.AppStoreDiscoverRouter
 	appStoreValuesRouter     appStoreValues.AppStoreValuesRouter
@@ -104,6 +105,7 @@ func NewMuxRouter(
 	helmAppRouter client.HelmAppRouter,
 	environmentRouter cluster.EnvironmentRouter,
 	k8sApplicationRouter application.K8sApplicationRouter,
+	secretSearchRouter router.SecretSearchRouter,
 	chartRepositoryRouter chartRepo.ChartRepositoryRouter,
 	appStoreDiscoverRouter appStoreDiscover.AppStoreDiscoverRouter,
 	appStoreValuesRouter appStoreValues.AppStoreValuesRouter,
@@ -140,6 +142,7 @@ func NewMuxRouter(
 		helmAppRouter:                   helmAppRouter,
 		environmentRouter:               environmentRouter,
 		k8sApplicationRouter:            k8sApplicationRouter,
+		secretSearchRouter:              secretSearchRouter,
 		chartRepositoryRouter:           chartRepositoryRouter,
 		appStoreDiscoverRouter:          appStoreDiscoverRouter,
 		appStoreValuesRouter:            appStoreValuesRouter,
@@ -228,6 +231,7 @@ func (r *MuxRouter) Init() {
 
 	k8sApp := r.Router.PathPrefix("/orchestrator/k8s").Subrouter()
 	r.k8sApplicationRouter.InitK8sApplicationRouter(k8sApp)
+	r.secretSearchRouter.InitSecretSearchRouter(k8sApp)
 
 	k8sCapacityApp := r.Router.PathPrefix("/orchestrator/k8s/capacity").Subrouter()
 	r.k8sCapacityRouter.InitK8sCapacityRouter(k8sCapacityApp)
