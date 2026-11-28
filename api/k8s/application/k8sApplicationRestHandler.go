@@ -421,7 +421,13 @@ func (handler *K8sApplicationRestHandlerImpl) CreateResource(w http.ResponseWrit
 		return
 	}
 	//RBAC enforcer Ends
-	resource, err := handler.k8sApplicationService.RecreateResource(r.Context(), &request)
+	userEmail := ""
+	if userId, err := handler.userService.GetLoggedInUser(r); err == nil && userId != 0 {
+		if email, err := handler.userService.GetEmailById(userId); err == nil {
+			userEmail = email
+		}
+	}
+	resource, err := handler.k8sApplicationService.RecreateResource(r.Context(), userEmail, &request)
 	if err != nil {
 		handler.logger.Errorw("error in creating resource", "err", err)
 		common.WriteJsonResp(w, err, resource, http.StatusInternalServerError)
@@ -438,6 +444,34 @@ func (handler *K8sApplicationRestHandlerImpl) UpdateResource(w http.ResponseWrit
 		handler.logger.Errorw("error in decoding request body", "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
 		return
+	}
+
+	// fetch user email for last-changed-by metadata injection
+	userEmail := ""
+	if userId, err := handler.userService.GetLoggedInUser(r); err == nil && userId != 0 {
+		if email, err := handler.userService.GetEmailById(userId); err == nil {
+			userEmail = email
+		}
+	}
+	// inject annotation into patch if possible
+	if userEmail != "" && request.K8sRequest != nil && request.K8sRequest.Patch != "" {
+		var obj map[string]interface{}
+		if err := json.Unmarshal([]byte(request.K8sRequest.Patch), &obj); err == nil {
+			metadata, ok := obj["metadata"].(map[string]interface{})
+			if !ok {
+				metadata = map[string]interface{}{}
+				obj["metadata"] = metadata
+			}
+			annotations, ok := metadata["annotations"].(map[string]interface{})
+			if !ok {
+				annotations = map[string]interface{}{}
+				metadata["annotations"] = annotations
+			}
+			annotations["devtron.ai/last-changed-by"] = userEmail
+			if patched, err := json.Marshal(obj); err == nil {
+				request.K8sRequest.Patch = string(patched)
+			}
+		}
 	}
 
 	//rbac validation for the apps requests
@@ -990,7 +1024,14 @@ func (handler *K8sApplicationRestHandlerImpl) ApplyResources(w http.ResponseWrit
 		return
 	}
 
-	response, err := handler.k8sApplicationService.ApplyResources(r.Context(), token, &request, handler.verifyRbacForCluster)
+	userEmail := ""
+	if userId, err := handler.userService.GetLoggedInUser(r); err == nil && userId != 0 {
+		if email, err := handler.userService.GetEmailById(userId); err == nil {
+			userEmail = email
+		}
+	}
+
+	response, err := handler.k8sApplicationService.ApplyResources(r.Context(), token, userEmail, &request, handler.verifyRbacForCluster)
 	if err != nil {
 		handler.logger.Errorw("error in applying resource", "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)

@@ -10,7 +10,7 @@ import (
 	bean2 "github.com/devtron-labs/devtron/pkg/k8s/application/bean"
 	k8s2 "github.com/devtron-labs/devtron/pkg/k8s/bean"
 
-	cluster "github.com/devtron-labs/devtron/pkg/cluster"
+	cluster "github.com/devtron-labs/devtron/pkg/cluster/environment/bean"
 
 	context "context"
 
