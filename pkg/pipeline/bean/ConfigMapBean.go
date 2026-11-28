@@ -50,11 +50,15 @@ type ESOData struct {
 // there is an adapter written in pkg/bean folder to convert below ConfigData struct to pkg/bean's ConfigData
 
 type ConfigData struct {
-	Name                  string               `json:"name"`
-	Type                  string               `json:"type"`
-	External              bool                 `json:"external"`
-	MountPath             string               `json:"mountPath,omitempty"`
-	Data                  json.RawMessage      `json:"data"`
+	Name      string          `json:"name"`
+	Type      string          `json:"type"`
+	External  bool            `json:"external"`
+	MountPath string          `json:"mountPath,omitempty"`
+	Data      json.RawMessage `json:"data"`
+	// DataEncoded is true when Data values are already standard base64.
+	// false (the default) means plain text; the server encodes before store.
+	// DecodeString cannot tell them apart ("test", "1234" decode successfully).
+	DataEncoded           bool                 `json:"dataEncoded,omitempty"`
 	PatchData             json.RawMessage      `json:"patchData"`
 	MergeStrategy         models.MergeStrategy `json:"mergeStrategy"`
 	DefaultData           json.RawMessage      `json:"defaultData,omitempty"`
@@ -84,16 +88,19 @@ type ExternalSecret struct {
 }
 
 type BulkPatchRequest struct {
-	Payload     []*BulkPatchPayload `json:"payload"`
-	Filter      *BulkPatchFilter    `json:"filter,omitempty"`
-	ProjectId   int                 `json:"projectId"`
-	Global      bool                `json:"global"`
-	Type        string              `json:"type"`
-	Name        string              `json:"name"`
-	Key         string              `json:"key"`
-	Value       string              `json:"value"`
-	PatchAction int                 `json:"patchAction"` // 1=add, 2=update, 0=delete
-	UserId      int32               `json:"-"`
+	Payload   []*BulkPatchPayload `json:"payload"`
+	Filter    *BulkPatchFilter    `json:"filter,omitempty"`
+	ProjectId int                 `json:"projectId"`
+	Global    bool                `json:"global"`
+	Type      string              `json:"type"`
+	Name      string              `json:"name"`
+	Key       string              `json:"key"`
+	Value     string              `json:"value"`
+	// ValueEncoded is true when Value is already standard base64 (secrets only).
+	// false means plain text and the server encodes it.
+	ValueEncoded bool  `json:"valueEncoded,omitempty"`
+	PatchAction  int   `json:"patchAction"` // 1=add, 2=update, 0=delete
+	UserId       int32 `json:"-"`
 }
 
 type BulkPatchPayload struct {
@@ -126,6 +133,19 @@ type SecretsList struct {
 
 type ConfigsList struct {
 	ConfigData []*ConfigData `json:"maps"`
+}
+
+type SecretSearchResult struct {
+	Id            int      `json:"id"`
+	AppId         int      `json:"appId,omitempty"`
+	EnvironmentId int      `json:"environmentId,omitempty"`
+	Name          string   `json:"name"`
+	ClusterId     int      `json:"clusterId,omitempty"`
+	ClusterName   string   `json:"clusterName,omitempty"`
+	Namespace     string   `json:"namespace,omitempty"`
+	MatchedKeys   []string `json:"matchedKeys,omitempty"`
+	Source        string   `json:"source"` // "devtron" or "cluster"
+	SecretData    string   `json:"-"`      // raw stored JSON, used only to match decoded values
 }
 
 type ConfigNameAndType struct {

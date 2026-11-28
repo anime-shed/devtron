@@ -28,14 +28,17 @@ services:
 
   dashboard:
     image: quay.io/devtron/dashboard:daf1aa31-690-39889
-    ports:
-      - "3000:8080"
+    expose:
+      - "8080"
 
   devtron:
     image: localhost/devtron:local
+    build:
+      context: .
+      dockerfile: Dockerfile
     depends_on:
       postgres:
-        condition: service_healthy
+        condition: service_started
       nats:
         condition: service_started
       dashboard:
@@ -66,7 +69,7 @@ services:
       - "8080:8080"
     volumes:
       - type: bind
-        source: ${KUBECONFIG:-./kubeconfig}
+        source: ./kube/config
         target: /home/devtron/.kube/config
         read_only: true
 

@@ -47,6 +47,7 @@ import (
 	"github.com/devtron-labs/devtron/internal/util"
 
 	yamlUtil "github.com/devtron-labs/common-lib/utils/yaml"
+	"sigs.k8s.io/yaml"
 	"github.com/devtron-labs/devtron/api/connector"
 	"github.com/devtron-labs/devtron/api/helm-app/openapiClient"
 	"github.com/devtron-labs/devtron/pkg/cluster"
@@ -86,12 +87,12 @@ type K8sApplicationService interface {
 	GetResourceList(ctx context.Context, token string, request *bean4.ResourceRequestBean, validateResourceAccess func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool) (*k8s2.ClusterResourceListMap, error)
 	GetResourceListWithRestConfig(ctx context.Context, token string, request *bean4.ResourceRequestBean, validateResourceAccess func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool,
 		restConfig *rest.Config, clusterName string) (*k8s2.ClusterResourceListMap, error)
-	ApplyResources(ctx context.Context, token string, request *k8s2.ApplyResourcesRequest, resourceRbacHandler func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool) ([]*k8s2.ApplyResourcesResponse, error)
+	ApplyResources(ctx context.Context, token string, userEmail string, request *k8s2.ApplyResourcesRequest, resourceRbacHandler func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool) ([]*k8s2.ApplyResourcesResponse, error)
 	CreatePodEphemeralContainers(req *bean5.EphemeralContainerRequest) error
 	TerminatePodEphemeralContainer(req bean5.EphemeralContainerRequest) (bool, error)
 	GetPodContainersList(clusterId int, namespace, podName string) (*bean4.PodContainerList, error)
 	GetPodListByLabel(clusterId int, namespace, label string) ([]corev1.Pod, error)
-	RecreateResource(ctx context.Context, request *bean4.ResourceRequestBean) (*k8s2.ManifestResponse, error)
+	RecreateResource(ctx context.Context, userEmail string, request *bean4.ResourceRequestBean) (*k8s2.ManifestResponse, error)
 	DeleteResourceWithAudit(ctx context.Context, request *bean4.ResourceRequestBean, userId int32) (*k8s2.ManifestResponse, error)
 	GetUrlsByBatchForIngress(ctx context.Context, resp []bean4.BatchResourceResponse) []interface{}
 	ValidateFluxResourceRequest(ctx context.Context, appIdentifier *bean2.FluxAppIdentifier, request *k8s2.K8sRequestBean) (bool, error)
@@ -777,7 +778,7 @@ func (impl *K8sApplicationServiceImpl) GetResourceListWithRestConfig(ctx context
 	return resourceList, nil
 }
 
-func (impl *K8sApplicationServiceImpl) ApplyResources(ctx context.Context, token string, request *k8s2.ApplyResourcesRequest, validateResourceAccess func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool) ([]*k8s2.ApplyResourcesResponse, error) {
+func (impl *K8sApplicationServiceImpl) ApplyResources(ctx context.Context, token string, userEmail string, request *k8s2.ApplyResourcesRequest, validateResourceAccess func(token string, clusterName string, request bean4.ResourceRequestBean, casbinAction string) bool) ([]*k8s2.ApplyResourcesResponse, error) {
 	manifests, err := yamlUtil.SplitYAMLs([]byte(request.Manifest))
 	if err != nil {
 		impl.logger.Errorw("error in splitting yaml in manifest", "err", err)
@@ -817,7 +818,7 @@ func (impl *K8sApplicationServiceImpl) ApplyResources(ctx context.Context, token
 		}
 		actionAllowed := validateResourceAccess(token, clusterBean.ClusterName, resourceRequestBean, casbin.ActionUpdate)
 		if actionAllowed {
-			resourceExists, err := impl.applyResourceFromManifest(ctx, manifest, restConfig, namespace, clusterId)
+			resourceExists, err := impl.applyResourceFromManifest(ctx, manifest, restConfig, namespace, clusterId, userEmail)
 			manifestRes.IsUpdate = resourceExists
 			if err != nil {
 				manifestRes.Error = err.Error()
@@ -831,7 +832,7 @@ func (impl *K8sApplicationServiceImpl) ApplyResources(ctx context.Context, token
 	return response, nil
 }
 
-func (impl *K8sApplicationServiceImpl) applyResourceFromManifest(ctx context.Context, manifest unstructured.Unstructured, restConfig *rest.Config, namespace string, clusterId int) (bool, error) {
+func (impl *K8sApplicationServiceImpl) applyResourceFromManifest(ctx context.Context, manifest unstructured.Unstructured, restConfig *rest.Config, namespace string, clusterId int, userEmail string) (bool, error) {
 	var isUpdateResource bool
 	k8sRequestBean := &k8s2.K8sRequestBean{
 		ResourceIdentifier: k8s2.ResourceIdentifier{
@@ -839,6 +840,15 @@ func (impl *K8sApplicationServiceImpl) applyResourceFromManifest(ctx context.Con
 			Namespace:        namespace,
 			GroupVersionKind: manifest.GroupVersionKind(),
 		},
+	}
+	// inject last-changed-by metadata
+	if userEmail != "" {
+		annotations := manifest.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations["devtron.ai/last-changed-by"] = userEmail
+		manifest.SetAnnotations(annotations)
 	}
 	jsonStrByteErr, err := json.Marshal(manifest.UnstructuredContent())
 	if err != nil {
@@ -1190,7 +1200,7 @@ func (impl *K8sApplicationServiceImpl) GetPodListByLabel(clusterId int, namespac
 	return pods, err
 }
 
-func (impl *K8sApplicationServiceImpl) RecreateResource(ctx context.Context, request *bean4.ResourceRequestBean) (*k8s2.ManifestResponse, error) {
+func (impl *K8sApplicationServiceImpl) RecreateResource(ctx context.Context, userEmail string, request *bean4.ResourceRequestBean) (*k8s2.ManifestResponse, error) {
 	resourceIdentifier := &openapi.ResourceIdentifier{
 		Name:      &request.K8sRequest.ResourceIdentifier.Name,
 		Namespace: &request.K8sRequest.ResourceIdentifier.Namespace,
@@ -1211,6 +1221,32 @@ func (impl *K8sApplicationServiceImpl) RecreateResource(ctx context.Context, req
 	if manifestOk == false || len(*manifest) == 0 {
 		impl.logger.Debugw("invalid request, desired manifest not found", "err", err)
 		return nil, fmt.Errorf("no manifest found for this request")
+	}
+
+	// inject last-changed-by metadata into manifest
+	if userEmail != "" {
+		var obj map[string]interface{}
+		if err := yaml.Unmarshal([]byte(*manifest), &obj); err != nil {
+			impl.logger.Errorw("error unmarshaling manifest for last-changed-by injection", "err", err)
+		} else {
+			metadata, ok := obj["metadata"].(map[string]interface{})
+			if !ok {
+				metadata = map[string]interface{}{}
+				obj["metadata"] = metadata
+			}
+			annotations, ok := metadata["annotations"].(map[string]interface{})
+			if !ok {
+				annotations = map[string]interface{}{}
+				metadata["annotations"] = annotations
+			}
+			annotations["devtron.ai/last-changed-by"] = userEmail
+			if newManifest, err := yaml.Marshal(obj); err != nil {
+				impl.logger.Errorw("error marshaling manifest after last-changed-by injection", "err", err)
+			} else {
+				manifestStr := string(newManifest)
+				manifest = &manifestStr
+			}
+		}
 	}
 
 	// getting rest config by clusterId

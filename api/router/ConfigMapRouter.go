@@ -80,7 +80,10 @@ func (router ConfigMapRouterImpl) initConfigMapRouter(configRouter *mux.Router) 
 		Queries("name", "{name}").
 		HandlerFunc(router.restHandler.CSEnvironmentFetchForEdit).Methods("GET")
 
-	configRouter.Path("/bulk/patch").HandlerFunc(router.restHandler.ConfigSecretBulkPatch).Methods("POST")
+	configRouter.Path("/global/cs/search").
+	HandlerFunc(router.restHandler.CSSearchSecretsGlobal).Methods("GET")
+
+configRouter.Path("/bulk/patch").HandlerFunc(router.restHandler.ConfigSecretBulkPatch).Methods("POST")
 	configRouter.Path("/environment").
 		HandlerFunc(router.restHandler.AddEnvironmentToJob).Methods("POST")
 	configRouter.Path("/environment").
