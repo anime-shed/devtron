@@ -545,6 +545,12 @@ func InitializeApp() (*App, error) {
 		wire.Bind(new(restHandler.ConfigMapRestHandler), new(*restHandler.ConfigMapRestHandlerImpl)),
 		pipeline.NewConfigMapServiceImpl,
 		wire.Bind(new(pipeline.ConfigMapService), new(*pipeline.ConfigMapServiceImpl)),
+		pipeline.NewSecretSearchServiceImpl,
+		wire.Bind(new(pipeline.SecretSearchService), new(*pipeline.SecretSearchServiceImpl)),
+		restHandler.NewSecretSearchRestHandlerImpl,
+		wire.Bind(new(restHandler.SecretSearchRestHandler), new(*restHandler.SecretSearchRestHandlerImpl)),
+		router.NewSecretSearchRouterImpl,
+		wire.Bind(new(router.SecretSearchRouter), new(*router.SecretSearchRouterImpl)),
 		chartConfig.NewConfigMapRepositoryImpl,
 		wire.Bind(new(chartConfig.ConfigMapRepository), new(*chartConfig.ConfigMapRepositoryImpl)),
 

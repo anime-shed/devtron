@@ -28,7 +28,7 @@ services:
 
   dashboard:
     build:
-      context: ./dashboard-ui
+      context: ./dashboard
       dockerfile: Dockerfile
     expose:
       - "8080"

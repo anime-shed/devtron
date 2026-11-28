@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/devtron-labs/devtron/pkg/auth/user/util"
-	"github.com/devtron-labs/devtron/pkg/cluster"
 	"github.com/devtron-labs/devtron/pkg/pipeline/draftAwareConfigService"
 	"net/http"
 	"strconv"
@@ -59,7 +58,6 @@ type ConfigMapRestHandler interface {
 	CSGlobalFetchForEdit(w http.ResponseWriter, r *http.Request)
 	CSEnvironmentFetchForEdit(w http.ResponseWriter, r *http.Request)
 	ConfigSecretBulkPatch(w http.ResponseWriter, r *http.Request)
-	CSSearchSecretsGlobal(w http.ResponseWriter, r *http.Request)
 
 	AddEnvironmentToJob(w http.ResponseWriter, r *http.Request)
 	RemoveEnvironmentFromJob(w http.ResponseWriter, r *http.Request)
@@ -77,7 +75,6 @@ type ConfigMapRestHandlerImpl struct {
 	enforcerUtil              rbac.EnforcerUtil
 	configMapService          pipeline.ConfigMapService
 	draftAwareResourceService draftAwareConfigService.DraftAwareConfigService
-	clusterService            cluster.ClusterService
 }
 
 func NewConfigMapRestHandlerImpl(pipelineBuilder pipeline.PipelineBuilder, Logger *zap.SugaredLogger,
@@ -85,7 +82,6 @@ func NewConfigMapRestHandlerImpl(pipelineBuilder pipeline.PipelineBuilder, Logge
 	enforcer casbin.Enforcer, pipelineRepository pipelineConfig.PipelineRepository,
 	enforcerUtil rbac.EnforcerUtil, configMapService pipeline.ConfigMapService,
 	draftAwareResourceService draftAwareConfigService.DraftAwareConfigService,
-	clusterService cluster.ClusterService,
 ) *ConfigMapRestHandlerImpl {
 	return &ConfigMapRestHandlerImpl{
 		pipelineBuilder:           pipelineBuilder,
@@ -98,7 +94,6 @@ func NewConfigMapRestHandlerImpl(pipelineBuilder pipeline.PipelineBuilder, Logge
 		enforcerUtil:              enforcerUtil,
 		configMapService:          configMapService,
 		draftAwareResourceService: draftAwareResourceService,
-		clusterService:            clusterService,
 	}
 }
 
@@ -780,38 +775,6 @@ func (handler ConfigMapRestHandlerImpl) CSGlobalFetchForEdit(w http.ResponseWrit
 		return
 	}
 	common.WriteJsonResp(w, err, res, http.StatusOK)
-}
-
-func (handler ConfigMapRestHandlerImpl) CSSearchSecretsGlobal(w http.ResponseWriter, r *http.Request) {
-	userId, err := handler.userAuthService.GetLoggedInUser(r)
-	if userId == 0 || err != nil {
-		common.HandleUnauthorized(w, r)
-		return
-	}
-
-	searchQuery := r.URL.Query().Get("search")
-
-	// RBAC: global resource get permission
-	token := r.Header.Get("token")
-	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); !ok {
-		common.WriteJsonResp(w, fmt.Errorf("unauthorized user"), nil, http.StatusForbidden)
-		return
-	}
-
-	res, err := handler.configMapService.SearchSecretsGlobally(searchQuery)
-	if err != nil {
-		handler.Logger.Errorw("service err, CSSearchSecretsGlobal", "err", err, "query", searchQuery)
-		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
-		return
-	}
-	clusters, err := handler.clusterService.FindAll()
-	if err != nil {
-		handler.Logger.Errorw("error listing clusters for secret search", "err", err)
-		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
-		return
-	}
-	res = append(res, handler.configMapService.SearchClusterSecrets(searchQuery, clusters)...)
-	common.WriteJsonResp(w, nil, res, http.StatusOK)
 }
 
 func (handler ConfigMapRestHandlerImpl) CSEnvironmentFetchForEdit(w http.ResponseWriter, r *http.Request) {
