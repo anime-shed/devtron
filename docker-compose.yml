@@ -27,7 +27,9 @@ services:
       - "8222:8222"
 
   dashboard:
-    image: quay.io/devtron/dashboard:daf1aa31-690-39889
+    build:
+      context: ./dashboard-ui
+      dockerfile: Dockerfile
     expose:
       - "8080"
 
