@@ -28,6 +28,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/auth/authorisation/casbin"
 	"github.com/devtron-labs/devtron/pkg/auth/user"
 	deleteService "github.com/devtron-labs/devtron/pkg/delete"
+	"github.com/devtron-labs/devtron/pkg/dockerRegistry"
 	"github.com/devtron-labs/devtron/pkg/pipeline/types"
 	util2 "github.com/devtron-labs/devtron/util"
 	"k8s.io/utils/strings/slices"
@@ -113,6 +114,16 @@ func NewDockerRegRestHandlerImpl(
 		enforcer:             enforcer,
 		teamService:          teamService,
 		deleteService:        deleteService,
+	}
+}
+
+func normalizeDockerArtifactStoreRequestBean(bean *types.DockerArtifactStoreBean) {
+	if bean == nil {
+		return
+	}
+	bean.RegistryURL = dockerRegistry.NormalizeOCIRegistryURL(bean.RegistryURL)
+	for index, repositoryName := range bean.RepositoryList {
+		bean.RepositoryList[index] = dockerRegistry.NormalizeOCIChartRepository(repositoryName, bean.RegistryURL)
 	}
 }
 
@@ -207,6 +218,7 @@ func (impl DockerRegRestHandlerImpl) SaveDockerRegistryConfig(w http.ResponseWri
 		return
 	}
 	bean.User = userId
+	normalizeDockerArtifactStoreRequestBean(&bean)
 	requestErr := ValidateDockerArtifactStoreRequestBean(bean)
 	if requestErr != nil {
 		err = fmt.Errorf("invalid payload, missing or incorrect values for required fields")
@@ -306,6 +318,7 @@ func (impl DockerRegRestHandlerImpl) ValidateDockerRegistryConfig(w http.Respons
 		return
 	}
 	bean.User = userId
+	normalizeDockerArtifactStoreRequestBean(&bean)
 
 	impl.logger.Infow("request payload, ValidateDockerRegistryConfig", "dockerRegistryId", bean.Id)
 	err = impl.validator.Struct(bean)
@@ -323,24 +336,23 @@ func (impl DockerRegRestHandlerImpl) ValidateDockerRegistryConfig(w http.Respons
 	}
 	//RBAC enforcer Ends
 	existingStore, err := impl.dockerRegistryConfig.FetchOneDockerAccount(bean.Id)
-	if err != nil {
-		impl.logger.Errorw("no matching entry found of update ..", "err", err)
+	if err != nil && err != pg.ErrNoRows {
+		impl.logger.Errorw("error fetching existing docker registry for validation", "err", err, "dockerRegistryId", bean.Id)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
 		return
 	}
-	if bean.Password == "" {
-		bean.Password = existingStore.Password
-	}
+	if err == nil {
+		if bean.Password == "" {
+			bean.Password = existingStore.Password
+		}
 
-	if bean.AWSSecretAccessKey == "" {
-		bean.AWSSecretAccessKey = existingStore.AWSSecretAccessKey
-	}
+		if bean.AWSSecretAccessKey == "" {
+			bean.AWSSecretAccessKey = existingStore.AWSSecretAccessKey
+		}
 
-	if bean.Cert == "" {
-		bean.Cert = existingStore.Cert
-	}
-
-	if bean.Cert == "" {
-		bean.Cert = existingStore.Cert
+		if bean.Cert == "" {
+			bean.Cert = existingStore.Cert
+		}
 	}
 	// valid registry credentials from kubelink
 	if err = impl.dockerRegistryConfig.ValidateRegistryCredentials(&bean); err != nil {
@@ -509,6 +521,7 @@ func (impl DockerRegRestHandlerImpl) UpdateDockerRegistryConfig(w http.ResponseW
 		return
 	}
 	bean.User = userId
+	normalizeDockerArtifactStoreRequestBean(&bean)
 	requestErr := ValidateDockerArtifactStoreRequestBean(bean)
 	if requestErr != nil {
 		err = fmt.Errorf("invalid payload, missing or incorrect values for required fields")

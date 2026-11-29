@@ -34,6 +34,7 @@ const (
 	REGISTRYTYPE_ARTIFACT_REGISTRY           = "artifact-registry"
 	REGISTRYTYPE_OTHER                       = "other"
 	REGISTRYTYPE_DOCKER_HUB                  = "docker-hub"
+	REGISTRYTYPE_GITHUB                      = "github"
 	JSON_KEY_USERNAME                 string = "_json_key"
 	STORAGE_ACTION_TYPE_PULL                 = "PULL"
 	STORAGE_ACTION_TYPE_PUSH                 = "PUSH"
