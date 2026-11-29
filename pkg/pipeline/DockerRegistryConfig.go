@@ -912,15 +912,16 @@ func (impl DockerRegistryConfigImpl) ValidateRegistryCredentials(bean *types.Doc
 		return nil
 	}
 	request := &bean2.RegistryCredential{
-		RegistryUrl:  bean.RegistryURL,
-		Username:     bean.Username,
-		Password:     bean.Password,
-		AwsRegion:    bean.AWSRegion,
-		AccessKey:    bean.AWSAccessKeyId,
-		SecretKey:    bean.AWSSecretAccessKey,
-		RegistryType: string(bean.RegistryType),
-		IsPublic:     bean.IsPublic,
-		Connection:   bean.Connection,
+		RegistryUrl:         bean.RegistryURL,
+		Username:            bean.Username,
+		Password:            bean.Password,
+		AwsRegion:           bean.AWSRegion,
+		AccessKey:           bean.AWSAccessKeyId,
+		SecretKey:           bean.AWSSecretAccessKey,
+		RegistryType:        string(bean.RegistryType),
+		IsPublic:            bean.IsPublic,
+		Connection:          bean.Connection,
+		RegistryCertificate: bean.Cert,
 	}
 
 	isLoggedIn, err := impl.helmAppService.ValidateOCIRegistry(context.Background(), request)
