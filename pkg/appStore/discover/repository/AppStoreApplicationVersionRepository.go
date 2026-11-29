@@ -93,6 +93,28 @@ func (impl AppStoreApplicationVersionRepositoryImpl) GetChartInfoById(id int) (*
 	return &appStoreWithVersion, err
 }
 
+func ociSemanticVersionOrderSQL(alias string) string {
+	normalizedVersion := fmt.Sprintf("regexp_replace(%s.version, '^v', '')", alias)
+	coreVersion := fmt.Sprintf("split_part(split_part(%s, '-', 1), '+', 1)", normalizedVersion)
+	preRelease := fmt.Sprintf("nullif(split_part(%s, '-', 2), '')", normalizedVersion)
+	versionPart := func(part int) string {
+		return fmt.Sprintf("cast(nullif(split_part(%s, '.', '%d'), '') as integer)", coreVersion, part)
+	}
+	return fmt.Sprintf(`%s DESC NULLS LAST, %s DESC NULLS LAST, %s DESC NULLS LAST,
+		CASE WHEN %s IS NULL THEN 1 ELSE 0 END DESC, %s DESC NULLS LAST, %s.id DESC`,
+		versionPart(1), versionPart(2), versionPart(3), preRelease, preRelease, alias)
+}
+
+func latestOCIAppStoreVersionQuery() string {
+	return fmt.Sprintf(`SELECT latest.id
+		FROM (
+			SELECT DISTINCT ON (asv.app_store_id) asv.id, asv.app_store_id
+			FROM app_store_application_version asv
+			INNER JOIN app_store aps ON (asv.app_store_id = aps.id and aps.active = true and aps.docker_artifact_store_id is NOT NULL)
+			ORDER BY asv.app_store_id, %s
+		) latest`, ociSemanticVersionOrderSQL("asv"))
+}
+
 func updateFindWithFilterQuery(filter *appStoreBean.AppStoreFilter, updateAction FilterQueryUpdateAction) (string, []interface{}) {
 	query := ""
 	var queryParams []interface{}
@@ -107,16 +129,13 @@ func updateFindWithFilterQuery(filter *appStoreBean.AppStoreFilter, updateAction
 			query = " ch.name as chart_name, das.id as docker_artifact_store_id"
 		}
 	}
-	//for chart repos, created (derived through index.yaml) column of app_store_application_version is used for finding latest version and for oci repo id is used (because created is null)
+	//for chart repos, created (derived through index.yaml) is used for finding the latest version; OCI repositories use semantic-version ordering because created is null
 	latestAppStoreVersionQueryForChartRepo := " SELECT MAX(created) as created " +
 		" FROM app_store_application_version asv " +
 		" INNER JOIN app_store aps ON (asv.app_store_id = aps.id and aps.active = true and aps.chart_repo_id is NOT NULL) " +
 		" GROUP BY asv.app_store_id "
 
-	latestAppStoreVersionQueryForOCIRepo := " SELECT MAX(asv.id) as id " +
-		" FROM app_store_application_version asv " +
-		" INNER JOIN app_store aps ON (asv.app_store_id = aps.id and aps.active = true and aps.docker_artifact_store_id is NOT NULL) " +
-		" GROUP BY asv.app_store_id "
+	latestAppStoreVersionQueryForOCIRepo := latestOCIAppStoreVersionQuery()
 
 	combinedWhereClause := fmt.Sprintf("( (asv.created IN (%s) and aps.chart_repo_id is not null ) or (asv.id IN (%s) and aps.docker_artifact_store_id is not null) )", latestAppStoreVersionQueryForChartRepo, latestAppStoreVersionQueryForOCIRepo)
 
@@ -264,15 +283,25 @@ func (impl *AppStoreApplicationVersionRepositoryImpl) FindLatestVersionByAppStor
 
 func (impl *AppStoreApplicationVersionRepositoryImpl) FindLatestVersionByAppStoreIdForOCIRepo(id int) (int, error) {
 	var appStoreApplicationVersionId int
-	queryTemp := "SELECT MAX(asv.id) AS app_store_application_version_id  FROM app_store_application_version AS asv  JOIN app_store AS ap ON asv.app_store_id = ap.id WHERE ap.id = ?;"
+	queryTemp := fmt.Sprintf(`SELECT asv.id AS app_store_application_version_id
+		FROM app_store_application_version AS asv
+		JOIN app_store AS ap ON asv.app_store_id = ap.id
+		WHERE ap.id = ?
+		ORDER BY %s
+		LIMIT 1`, ociSemanticVersionOrderSQL("asv"))
 	_, err := impl.dbConnection.Query(&appStoreApplicationVersionId, queryTemp, id)
 	return appStoreApplicationVersionId, err
 }
 
 func (impl *AppStoreApplicationVersionRepositoryImpl) SearchAppStoreChartByName(chartName string) ([]*appStoreBean.ChartRepoSearch, error) {
 	var chartRepos []*appStoreBean.ChartRepoSearch
-	//for chart repos, created (derived through index.yaml) column of app_store_application_version is used for finding latest version and for oci repo id is used (because created is null)
-	queryTemp := `select asv.id as app_store_application_version_id, asv.version, asv.deprecated, aps.id as chart_id, 
+	//for chart repos, created (derived through index.yaml) is used for finding the latest version; OCI repositories use semantic-version ordering because created is null
+	latestOCIVersionSubquery := fmt.Sprintf(`SELECT asv2.id
+		FROM app_store_application_version asv2
+		WHERE asv2.app_store_id = asv.app_store_id
+		ORDER BY %s
+		LIMIT 1`, ociSemanticVersionOrderSQL("asv2"))
+	queryTemp := fmt.Sprintf(`select asv.id as app_store_application_version_id, asv.version, asv.deprecated, aps.id as chart_id, 
 					aps.name as chart_name, chr.id as chart_repo_id, chr.name as chart_repo_name , das.id as docker_artifact_store_id 
 					from app_store_application_version asv 
 					inner join app_store aps on asv.app_store_id = aps.id 
@@ -280,11 +309,11 @@ func (impl *AppStoreApplicationVersionRepositoryImpl) SearchAppStoreChartByName(
 					left join docker_artifact_store das on aps.docker_artifact_store_id = das.id 
 					where aps.name like ? and 
 					( 
-						( aps.docker_artifact_store_id is NOT NULL and asv.id = (SELECT MAX(id) FROM app_store_application_version WHERE app_store_id = asv.app_store_id)) 
+						( aps.docker_artifact_store_id is NOT NULL and asv.id = (%s)) 
 						or 
 						(aps.chart_repo_id is NOT NULL and  asv.created = (SELECT MAX(created) FROM app_store_application_version WHERE app_store_id = asv.app_store_id)) 
 					) 
-					and aps.active=? order by aps.name asc;`
+					and aps.active=? order by aps.name asc;`, latestOCIVersionSubquery)
 	_, err := impl.dbConnection.Query(&chartRepos, queryTemp, util.GetLIKEClauseQueryParam(chartName), true)
 	if err != nil {
 		return nil, err
