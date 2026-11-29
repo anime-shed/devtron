@@ -1,0 +1,74 @@
+diff --git a/pkg/RepoManager.go b/pkg/RepoManager.go
+index 423e50d..af6684f 100644
+--- a/pkg/RepoManager.go
++++ b/pkg/RepoManager.go
+@@ -3,6 +3,7 @@ package pkg
+ import (
+ 	"bytes"
+ 	"fmt"
++	"github.com/Masterminds/semver/v3"
+ 	"github.com/devtron-labs/chart-sync/internals/sql"
+ 	"github.com/devtron-labs/chart-sync/util"
+ 	registry2 "github.com/devtron-labs/common-lib/helmLib/registry"
+@@ -173,7 +174,19 @@ func (impl *HelmRepoManagerImpl) FetchOCIChartTagsList(settings *registry2.Setti
+ 		impl.Logger.Errorw("error in fetching repository tags, FetchOCIChartTagsList", "repo url", ociRepoURL, "err", err)
+ 		return nil, err
+ 	}
+-	return tags, nil
++	return filterOCIChartVersionTags(tags), nil
++}
++
++func filterOCIChartVersionTags(tags []string) []string {
++	filteredTags := make([]string, 0, len(tags))
++	for _, tag := range tags {
++		versionTag := strings.TrimPrefix(tag, "v")
++		versionTag = strings.ReplaceAll(versionTag, "_", "+")
++		if _, err := semver.StrictNewVersion(versionTag); err == nil {
++			filteredTags = append(filteredTags, tag)
++		}
++	}
++	return filteredTags
+ }
+ 
+ func (impl *HelmRepoManagerImpl) RegistryLogin(client *registry.Client, store *sql.DockerArtifactStore, username, password string) error {
+diff --git a/pkg/RepoManager_test.go b/pkg/RepoManager_test.go
+new file mode 100644
+index 0000000..35a03ef
+--- /dev/null
++++ b/pkg/RepoManager_test.go
+@@ -0,0 +1,35 @@
++package pkg
++
++import (
++	"reflect"
++	"testing"
++)
++
++func TestFilterOCIChartVersionTags(t *testing.T) {
++	input := []string{
++		"0.0.0-edge",
++		"0.16.2",
++		"2.9.1",
++		"v0.12.0",
++		"v2.1.0",
++		"1.2.3-rc.1",
++		"artifacthub.io",
++		"sha256-087dbfa7853f60e06aaca9918b24926a759036479ac8df19a782eb7fae73827d.sig",
++		"sha256-0f44c2cbbe47909a0c12fd0ad43c018cbcce5cb7f8b7fbabaf2e899c9cc16b52",
++		"latest",
++		"v1",
++		"vv1.2.3",
++	}
++	expected := []string{
++		"0.0.0-edge",
++		"0.16.2",
++		"2.9.1",
++		"v0.12.0",
++		"v2.1.0",
++		"1.2.3-rc.1",
++	}
++
++	if actual := filterOCIChartVersionTags(input); !reflect.DeepEqual(actual, expected) {
++		t.Fatalf("expected %v, got %v", expected, actual)
++	}
++}
