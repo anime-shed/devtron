@@ -202,7 +202,7 @@ components:
     initImage: "minideb:latest"
     imagePullPolicy: "IfNotPresent"
     metrics:
-      image: postgres_exporter:v0.10.1
+      image: postgres_exporter:v0.21.1
       serviceMonitor:
         enabled: false
     persistence:
