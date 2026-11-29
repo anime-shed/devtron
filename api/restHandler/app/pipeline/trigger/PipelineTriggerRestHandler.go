@@ -216,6 +216,11 @@ func (handler PipelineTriggerRestHandlerImpl) RotatePods(w http.ResponseWriter, 
 	// 5. Service call with enhanced error handling
 	isSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionCreate, "*")
 	userEmail := util.GetEmailFromContext(r.Context())
+	if userEmail == "" {
+		if email, err := handler.userAuthService.GetEmailById(userId); err == nil {
+			userEmail = email
+		}
+	}
 	userMetadata := &bean5.UserMetadata{
 		UserEmailId:      userEmail,
 		IsUserSuperAdmin: isSuperAdmin,

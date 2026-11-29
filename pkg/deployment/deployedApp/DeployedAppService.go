@@ -155,9 +155,15 @@ func (impl *DeployedAppServiceImpl) RotatePods(ctx context.Context, podRotateReq
 		resourceIdentifier.Namespace = environment.Namespace
 		resourceIdentifiers = append(resourceIdentifiers, resourceIdentifier)
 	}
+	userEmail := ""
+	if userMetadata != nil {
+		userEmail = userMetadata.UserEmailId
+	}
 	rotatePodRequest := &bean4.RotatePodRequest{
 		ClusterId: environment.ClusterId,
 		Resources: resourceIdentifiers,
+		UserEmail: userEmail,
+		Source:    bean4.ResourceActionSourceApplicationDetails,
 	}
 	response, err := impl.k8sCommonService.RotatePods(ctx, rotatePodRequest)
 	if err != nil {

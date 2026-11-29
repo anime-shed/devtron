@@ -345,6 +345,16 @@ func (impl *K8sCommonServiceImpl) RotatePods(ctx context.Context, request *bean5
 		impl.logger.Errorw("error in getting rest config by cluster", "clusterId", clusterId, "err", err)
 		return nil, err
 	}
+	if request.UserEmail == "" {
+		return nil, fmt.Errorf("unable to resolve the authenticated user for rollout restart")
+	}
+	restartTime := time.Now().UTC()
+	data, err := buildRotatePodPatch(request.UserEmail, request.Source, restartTime)
+	if err != nil {
+		impl.logger.Errorw("error in building rotate pod patch", "clusterId", clusterId, "err", err)
+		return nil, err
+	}
+
 	response := &bean5.RotatePodResponse{}
 	var resourceResponses []*bean3.RotatePodResourceResponse
 	var containsError bool
@@ -363,8 +373,6 @@ func (impl *K8sCommonServiceImpl) RotatePods(ctx context.Context, request *bean5
 			containsError = true
 			resourceResponse.ErrorResponse = k8sCommonBean.RestartingNotSupported
 		} else {
-			activitySnapshot := time.Now().Format(time.RFC3339)
-			data := fmt.Sprintf(`{"metadata": {"annotations": {"devtron.ai/restartedAt": "%s"}},"spec": {"template": {"metadata": {"annotations": {"devtron.ai/activity": "%s"}}}}}`, activitySnapshot, activitySnapshot)
 			var patchType types.PatchType
 			if resourceKind != k8sCommonBean.K8sClusterResourceRolloutKind {
 				patchType = types.StrategicMergePatchType

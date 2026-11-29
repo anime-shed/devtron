@@ -151,10 +151,18 @@ func (handler *K8sApplicationRestHandlerImpl) RotatePod(w http.ResponseWriter, r
 		return
 	}
 	//RBAC enforcer Ends
+	userEmail := ""
+	if userId, err := handler.userService.GetLoggedInUser(r); err == nil && userId != 0 {
+		if email, err := handler.userService.GetEmailById(userId); err == nil {
+			userEmail = email
+		}
+	}
 	handler.logger.Infow("rotate pod request", "payload", podRotateRequest)
 	rotatePodRequest := &bean3.RotatePodRequest{
 		ClusterId: appIdentifier.ClusterId,
 		Resources: podRotateRequest.Resources,
+		UserEmail: userEmail,
+		Source:    bean3.ResourceActionSourceApplicationDetails,
 	}
 	response, err := handler.k8sCommonService.RotatePods(r.Context(), rotatePodRequest)
 	if err != nil {
@@ -453,25 +461,11 @@ func (handler *K8sApplicationRestHandlerImpl) UpdateResource(w http.ResponseWrit
 			userEmail = email
 		}
 	}
-	// inject annotation into patch if possible
-	if userEmail != "" && request.K8sRequest != nil && request.K8sRequest.Patch != "" {
-		var obj map[string]interface{}
-		if err := json.Unmarshal([]byte(request.K8sRequest.Patch), &obj); err == nil {
-			metadata, ok := obj["metadata"].(map[string]interface{})
-			if !ok {
-				metadata = map[string]interface{}{}
-				obj["metadata"] = metadata
-			}
-			annotations, ok := metadata["annotations"].(map[string]interface{})
-			if !ok {
-				annotations = map[string]interface{}{}
-				metadata["annotations"] = annotations
-			}
-			annotations["devtron.ai/last-changed-by"] = userEmail
-			if patched, err := json.Marshal(obj); err == nil {
-				request.K8sRequest.Patch = string(patched)
-			}
-		}
+	// validate and inject server-owned user/action annotations into patch if possible
+	if err := validateAndInjectUserActionAnnotations(&request, userEmail, time.Now()); err != nil {
+		handler.logger.Errorw("invalid resource update operation", "err", err, "operation", request.Operation)
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
 	}
 
 	//rbac validation for the apps requests

@@ -24,6 +24,21 @@ import (
 	"github.com/devtron-labs/devtron/pkg/k8s/application/bean"
 )
 
+const (
+	ResourceOperationRolloutRestart = "rollout-restart"
+
+	ResourceActionSourceAPI                = "api"
+	ResourceActionSourceResourceBrowser    = "resource-browser"
+	ResourceActionSourceApplicationDetails = "application-details"
+
+	DevtronLastChangedByAnnotation    = "devtron.ai/last-changed-by"
+	DevtronRestartedAtAnnotation      = "devtron.ai/restartedAt"
+	DevtronActivityAnnotation         = "devtron.ai/activity"
+	DevtronLastActionAnnotation       = "devtron.ai/last-action"
+	DevtronLastActionAtAnnotation     = "devtron.ai/last-action-at"
+	DevtronLastActionSourceAnnotation = "devtron.ai/last-action-source"
+)
+
 type ResourceRequestBean struct {
 	AppId                       string                     `json:"appId"`
 	AppType                     int                        `json:"appType,omitempty"`        // 0: DevtronApp, 1: HelmApp, 2:ArgoApp, 3 fluxApp
@@ -32,6 +47,7 @@ type ResourceRequestBean struct {
 	K8sRequest                  *k8s.K8sRequestBean        `json:"k8sRequest"`
 	DevtronAppIdentifier        *bean.DevtronAppIdentifier `json:"-"`         // For Devtron App Resources
 	ClusterId                   int                        `json:"clusterId"` // clusterId is used when request is for direct cluster (not for helm release)
+	Operation                   string                     `json:"operation,omitempty"`
 	ExternalArgoApplicationName string                     `json:"externalArgoApplicationName,omitempty"`
 	ExternalFluxAppIdentifier   *bean2.FluxAppIdentifier   `json:"-"`
 	ExternalArgoAppIdentifier   *bean3.ArgoAppIdentifier   `json:"-"`
@@ -112,6 +128,8 @@ type RotatePodResponse struct {
 type RotatePodRequest struct {
 	ClusterId int                      `json:"clusterId"`
 	Resources []k8s.ResourceIdentifier `json:"resources"`
+	UserEmail string                   `json:"-"`
+	Source    string                   `json:"-"`
 }
 type PodContainerList struct {
 	Containers          []string
