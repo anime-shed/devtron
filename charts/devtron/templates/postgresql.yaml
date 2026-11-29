@@ -77,6 +77,26 @@ spec:
   selector:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/instance: devtron
+{{- if .metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postgresql-metrics-sm
+  namespace: devtroncd
+  labels:
+    app: postgresql
+    kind: Prometheus
+    release: devtron
+spec:
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+  selector:
+    matchLabels:
+      app: postgresql
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

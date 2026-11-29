@@ -47,6 +47,7 @@ import (
 	"github.com/devtron-labs/devtron/client/dashboard"
 	"github.com/devtron-labs/devtron/util"
 	"github.com/gorilla/mux"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 	"net/http"
 )
@@ -186,6 +187,7 @@ func (r *MuxRouter) Init() {
 		}
 		_, _ = writer.Write(b)
 	})
+	r.Router.Handle("/metrics", promhttp.Handler())
 	baseRouter := r.Router.PathPrefix("/orchestrator/").Subrouter()
 	baseRouter.Path("/version").HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")

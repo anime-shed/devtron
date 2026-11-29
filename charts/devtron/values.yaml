@@ -96,15 +96,17 @@ components:
         ENABLE_RESOURCE_SCAN: "true"
         FEATURE_CODE_MIRROR_ENABLE: "true"
         FEATURE_GROUPED_APP_LIST_FILTERS_ENABLE: "true"
-    registry: ""
-    image: "dashboard:daf1aa31-690-39889"
-    imagePullPolicy: IfNotPresent
+    registry: "ghcr.io/anime-shed"
+    image: "dashboard"
+    tag: "latest"
+    imagePullPolicy: Always
     healthPort: 8080
   devtron:
-    registry: ""
-    image: "hyperion:d12a1cfa-280-39869"
+    registry: "ghcr.io/anime-shed"
+    image: "hyperion"
+    tag: "latest"
     cicdImage: "devtron:d12a1cfa-434-39870"
-    imagePullPolicy: IfNotPresent
+    imagePullPolicy: Always
     customOverrides: {}
     healthPort: 8080
     podSecurityContext:
@@ -147,6 +149,8 @@ components:
     registry: ""
     image: "dex:v2.30.2"
     imagePullPolicy: IfNotPresent
+    serviceMonitor:
+      enabled: false
     initContainer:
       authenticator: "authenticator:e414faff-393-13273"
   kubelink:
@@ -154,6 +158,8 @@ components:
     image: "kubelink:5c4c89ba-564-39876"
     imagePullPolicy: IfNotPresent
     healthPort: 50052
+    serviceMonitor:
+      enabled: false
     podSecurityContext:
       fsGroup: 1001
       runAsGroup: 1001
@@ -197,6 +203,8 @@ components:
     imagePullPolicy: "IfNotPresent"
     metrics:
       image: postgres_exporter:v0.10.1
+      serviceMonitor:
+        enabled: false
     persistence:
       volumeSize: "20Gi"
   gitsensor:
@@ -255,8 +263,9 @@ components:
     duplicateChartImage: devtron-utils:dup-chart-repo-v1.1.0
     entMigratorImage: "devtron-utils:geni-v1.1.4"
   chartSync:
-    registry: ""
-    image: chart-sync:5c4c89ba-836-39873
+    registry: "ghcr.io/anime-shed"
+    image: chart-sync
+    tag: latest
     schedule: "0 19 * * *"
     extraConfigs: {}
     podSecurityContext:
@@ -463,6 +472,8 @@ workflowController:
   IMDSv1ExecutorImage: "argoexec:v3.0.7"
 # Values for grafana integration
 monitoring:
+  devtronDashboard:
+    enabled: true
   grafana:
     enabled: false
     registry: ""
