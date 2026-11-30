@@ -77,6 +77,26 @@ spec:
   selector:
     app.kubernetes.io/name: postgres
     app.kubernetes.io/instance: devtron
+{{- if .metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postgresql-metrics-sm
+  namespace: devtroncd
+  labels:
+    app: postgresql
+    kind: Prometheus
+    release: devtron
+spec:
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+  selector:
+    matchLabels:
+      app: postgresql
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -224,8 +244,6 @@ spec:
           image: {{ include "common.image" (dict "component" $.Values.components.postgres.metrics "global" $.Values.global "extraImage" $.Values.components.postgres.metrics.image ) }}
           imagePullPolicy: "IfNotPresent"
           env:
-            - name: DATA_SOURCE_URI
-              value: "127.0.0.1:5432/orchestrator?sslmode=disable"
             - name: DATA_SOURCE_PASS
               valueFrom:
                 secretKeyRef:
@@ -233,6 +251,8 @@ spec:
                   key: postgresql-password
             - name: DATA_SOURCE_USER
               value: postgres
+            - name: DATA_SOURCE_NAME
+              value: "postgresql://$(DATA_SOURCE_USER):$(DATA_SOURCE_PASS)@127.0.0.1:5432/orchestrator?sslmode=disable"
           envFrom:
             - configMapRef:
                 name: devtron-common-cm

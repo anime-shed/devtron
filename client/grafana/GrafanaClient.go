@@ -44,6 +44,7 @@ const PromDatasource = "/api/datasources"
 const AddPromDatasource = "/api/datasources"
 const DeletePromDatasource = "/api/datasources/%d"
 const UpdatePromDatasource = "/api/datasources/%d"
+const DatasourceByUid = "/api/datasources/uid/%s"
 const GetPromDatasource = "/api/datasources/%d"
 const GrafanaPath = "/grafana"
 
@@ -111,6 +112,7 @@ type JsonData struct {
 
 type GetPrometheusDatasourceResponse struct {
 	Id                int              `json:"id"`
+	Uid               string           `json:"uid"`
 	OrgId             int              `json:"orgId"`
 	Name              string           `json:"name"`
 	Type              string           `json:"type"`
@@ -164,44 +166,74 @@ func NewGrafanaClientImpl(logger *zap.SugaredLogger, client *http.Client, config
 	return &GrafanaClientImpl{logger: logger, client: client, config: config, attributesService: attributesService}
 }
 
-func (impl *GrafanaClientImpl) GetAllDatasource() ([]*GetPrometheusDatasourceResponse, error) {
+func (impl *GrafanaClientImpl) getBaseURL() (string, error) {
 	if impl.config.DestinationURL == "" {
 		hostUrl, err := impl.attributesService.GetByKey(bean.HostUrlKey)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		if hostUrl != nil {
-			impl.config.DestinationURL = strings.ReplaceAll(hostUrl.Value, "//", "//%s:%s")
+		if hostUrl == nil || hostUrl.Value == "" {
+			return "", errors.New("grafana destination url is not configured")
 		}
+		baseURL := strings.TrimSuffix(hostUrl.Value, "/")
+		if !strings.HasSuffix(baseURL, GrafanaPath) {
+			baseURL += GrafanaPath
+		}
+		impl.config.DestinationURL = baseURL
 	}
-	url := impl.config.DestinationURL + PromDatasource
-	url = fmt.Sprintf(url, impl.config.GrafanaUsername, impl.config.GrafanaPassword)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	return strings.TrimSuffix(impl.config.DestinationURL, "/"), nil
+}
+
+func (impl *GrafanaClientImpl) newRequest(method, path string, body []byte) (*http.Request, error) {
+	baseURL, err := impl.getBaseURL()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(method, baseURL+path, bytes.NewBuffer(body))
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(impl.config.GrafanaUsername, impl.config.GrafanaPassword)
+	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req, nil
+}
+
+func (impl *GrafanaClientImpl) executeRequest(req *http.Request) (StatusCode, []byte, error) {
+	resp, err := impl.client.Do(req)
+	if err != nil {
+		impl.logger.Errorw("error in grafana communication", "err", err)
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	resBody, err := ioutil.ReadAll(resp.Body)
+	if err != nil {
+		impl.logger.Errorw("error reading grafana response", "err", err)
+		return 0, nil, err
+	}
+	return StatusCode(resp.StatusCode), resBody, nil
+}
+
+func (impl *GrafanaClientImpl) GetAllDatasource() ([]*GetPrometheusDatasourceResponse, error) {
+	req, err := impl.newRequest(http.MethodGet, PromDatasource, nil)
 	if err != nil {
 		impl.logger.Errorw("error while fetching data source", "err", err)
 		return nil, err
 	}
-	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
-	resp, err := impl.client.Do(req)
+	status, resBody, err := impl.executeRequest(req)
 	if err != nil {
-		impl.logger.Errorw("err", err)
 		return nil, err
 	}
-	status := StatusCode(resp.StatusCode)
-	resBody, err := ioutil.ReadAll(resp.Body)
 	var apiRes []*GetPrometheusDatasourceResponse
 	if status.IsSuccess() {
-		if err != nil {
-			impl.logger.Errorw("error in grafana communication ", "err", err)
-			return nil, err
-		}
-		err = json.Unmarshal(resBody, &apiRes)
-		if err != nil {
+		if err = json.Unmarshal(resBody, &apiRes); err != nil {
 			impl.logger.Errorw("error in grafana resp unmarshalling ", "err", err)
 			return nil, err
 		}
 	} else {
-		impl.logger.Errorw("api err in grafana communication", "res", string(resBody))
+		impl.logger.Errorw("api err in grafana communication", "status", status, "res", string(resBody))
 		return nil, fmt.Errorf("res not success in grafana communication, Statuscode: %d ,response body: %s", status, string(resBody))
 	}
 
@@ -210,95 +242,50 @@ func (impl *GrafanaClientImpl) GetAllDatasource() ([]*GetPrometheusDatasourceRes
 }
 
 func (impl *GrafanaClientImpl) GetDatasource(datasourceId int) (*GetPrometheusDatasourceResponse, error) {
-	if impl.config.DestinationURL == "" {
-		hostUrl, err := impl.attributesService.GetByKey(bean.HostUrlKey)
-		if err != nil {
-			return nil, err
-		}
-		if hostUrl != nil {
-			impl.config.DestinationURL = strings.ReplaceAll(hostUrl.Value, "//", "//%s:%s")
-		}
-	}
-	url := impl.config.DestinationURL + GetPromDatasource
-	url = fmt.Sprintf(url, impl.config.GrafanaUsername, impl.config.GrafanaPassword, datasourceId)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	datasources, err := impl.GetAllDatasource()
 	if err != nil {
-		impl.logger.Errorw("error while fetching data source", "err", err)
 		return nil, err
 	}
-	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
-	resp, err := impl.client.Do(req)
-	if err != nil {
-		impl.logger.Errorw("err", "err", err)
-		return nil, err
-	}
-	status := StatusCode(resp.StatusCode)
-	resBody, err := ioutil.ReadAll(resp.Body)
-	apiRes := &GetPrometheusDatasourceResponse{}
-	if status.IsSuccess() {
-		if err != nil {
-			impl.logger.Errorw("error in grafana communication ", "err", err)
-			return nil, err
+	for _, datasource := range datasources {
+		if datasource != nil && datasource.Id == datasourceId {
+			return datasource, nil
 		}
-		err = json.Unmarshal(resBody, apiRes)
-		if err != nil {
-			impl.logger.Errorw("error in grafana resp unmarshal ", "err", err)
-			return nil, err
-		}
-	} else {
-		impl.logger.Errorw("api err in grafana communication", "res", string(resBody))
-		return nil, fmt.Errorf("res not success in grafana communication, Statuscode: %d ,response body: %s", status, string(resBody))
 	}
-	impl.logger.Debugw("grafana resp", "body", apiRes)
-	return apiRes, nil
+	return nil, fmt.Errorf("grafana datasource with id %d not found", datasourceId)
 }
 
 func (impl *GrafanaClientImpl) UpdateDatasource(updateDatasourceRequest UpdateDatasourceRequest, datasourceId int) (*DatasourceResponse, error) {
-	if impl.config.DestinationURL == "" {
-		hostUrl, err := impl.attributesService.GetByKey(bean.HostUrlKey)
-		if err != nil {
-			return nil, err
-		}
-		if hostUrl != nil {
-			impl.config.DestinationURL = strings.ReplaceAll(hostUrl.Value, "//", "//%s:%s")
-		}
-	}
 	updateDatasourceRequest.OrgId = impl.config.GrafanaOrgId
 	body, err := json.Marshal(updateDatasourceRequest)
 	if err != nil {
 		impl.logger.Errorw("error while marshaling request ", "err", err)
 		return nil, err
 	}
-	var reqBody = []byte(body)
-	url := impl.config.DestinationURL + UpdatePromDatasource
-	url = fmt.Sprintf(url, impl.config.GrafanaUsername, impl.config.GrafanaPassword, datasourceId)
-	req, err := http.NewRequest(http.MethodPut, url, bytes.NewBuffer(reqBody))
+	datasource, err := impl.GetDatasource(datasourceId)
+	if err != nil {
+		return nil, err
+	}
+	path := fmt.Sprintf(UpdatePromDatasource, datasourceId)
+	if datasource.Uid != "" {
+		path = fmt.Sprintf(DatasourceByUid, datasource.Uid)
+	}
+	req, err := impl.newRequest(http.MethodPut, path, body)
 	if err != nil {
 		impl.logger.Errorw("error while updating data source", "err", err)
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
-	resp, err := impl.client.Do(req)
+	status, resBody, err := impl.executeRequest(req)
 	if err != nil {
-		impl.logger.Errorw("err", err)
 		return nil, err
 	}
-	status := StatusCode(resp.StatusCode)
-	resBody, err := ioutil.ReadAll(resp.Body)
 	apiRes := &DatasourceResponse{}
 	if status.IsSuccess() {
-		if err != nil {
-			impl.logger.Errorw("error in grafana communication ", "err", err)
-			return nil, err
-		}
-		err = json.Unmarshal(resBody, apiRes)
-		if err != nil {
+		if err = json.Unmarshal(resBody, apiRes); err != nil {
 			impl.logger.Errorw("error in grafana resp unmarshalling ", "err", err)
 			return nil, err
 		}
 	} else {
-		impl.logger.Errorw("api err in grafana communication", "res", string(resBody))
+		impl.logger.Errorw("api err in grafana communication", "status", status, "res", string(resBody))
 		return nil, fmt.Errorf("res not success in grafana communication, Statuscode: %d ,response body: %s", status, string(resBody))
 	}
 
@@ -307,50 +294,36 @@ func (impl *GrafanaClientImpl) UpdateDatasource(updateDatasourceRequest UpdateDa
 }
 
 func (impl *GrafanaClientImpl) deleteDatasource(updateDatasourceRequest CreateDatasourceRequest, datasourceId int) (*DatasourceResponse, error) {
-	if impl.config.DestinationURL == "" {
-		hostUrl, err := impl.attributesService.GetByKey(bean.HostUrlKey)
-		if err != nil {
-			return nil, err
-		}
-		if hostUrl != nil {
-			impl.config.DestinationURL = strings.ReplaceAll(hostUrl.Value, "//", "//%s:%s")
-		}
-	}
 	body, err := json.Marshal(updateDatasourceRequest)
 	if err != nil {
 		impl.logger.Errorw("error while marshaling request ", "err", err)
 		return nil, err
 	}
-	var reqBody = []byte(body)
-	url := impl.config.DestinationURL + DeletePromDatasource
-	url = fmt.Sprintf(url, impl.config.GrafanaUsername, impl.config.GrafanaPassword, datasourceId)
-	req, err := http.NewRequest(http.MethodDelete, url, bytes.NewBuffer(reqBody))
+	datasource, err := impl.GetDatasource(datasourceId)
 	if err != nil {
-		impl.logger.Errorw("error while updating data source", "err", err)
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
-	resp, err := impl.client.Do(req)
+	path := fmt.Sprintf(DeletePromDatasource, datasourceId)
+	if datasource.Uid != "" {
+		path = fmt.Sprintf(DatasourceByUid, datasource.Uid)
+	}
+	req, err := impl.newRequest(http.MethodDelete, path, body)
 	if err != nil {
-		impl.logger.Errorw("err", err)
+		impl.logger.Errorw("error while deleting data source", "err", err)
 		return nil, err
 	}
-	status := StatusCode(resp.StatusCode)
-	resBody, err := ioutil.ReadAll(resp.Body)
+	status, resBody, err := impl.executeRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	apiRes := &DatasourceResponse{}
 	if status.IsSuccess() {
-		if err != nil {
-			impl.logger.Errorw("error in grafana communication ", "err", err)
-			return nil, err
-		}
-		err = json.Unmarshal(resBody, apiRes)
-		if err != nil {
+		if err = json.Unmarshal(resBody, apiRes); err != nil {
 			impl.logger.Errorw("error in grafana resp unmarshalling ", "err", err)
 			return nil, err
 		}
 	} else {
-		impl.logger.Errorw("api err in grafana communication", "res", string(resBody))
+		impl.logger.Errorw("api err in grafana communication", "status", status, "res", string(resBody))
 		return nil, fmt.Errorf("res not success in grafana communication, code: %d ,response body: %s", status, string(resBody))
 	}
 
@@ -359,49 +332,23 @@ func (impl *GrafanaClientImpl) deleteDatasource(updateDatasourceRequest CreateDa
 }
 
 func (impl *GrafanaClientImpl) CreateDatasource(createDatasourceRequest CreateDatasourceRequest) (*DatasourceResponse, error) {
-	if impl.config.DestinationURL == "" {
-		hostUrl, err := impl.attributesService.GetByKey(bean.HostUrlKey)
-		if err != nil {
-			return nil, err
-		}
-		if hostUrl != nil {
-			impl.config.DestinationURL = strings.ReplaceAll(hostUrl.Value, "//", "//%s:%s@")
-			impl.config.DestinationURL += GrafanaPath
-		}
-	}
-
 	body, err := json.Marshal(createDatasourceRequest)
 	if err != nil {
 		impl.logger.Errorw("error while marshaling request ", "err", err)
 		return nil, err
 	}
-	var reqBody = []byte(body)
-	url := impl.config.DestinationURL + AddPromDatasource
-	url = fmt.Sprintf(url, impl.config.GrafanaUsername, impl.config.GrafanaPassword)
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewBuffer(reqBody))
+	req, err := impl.newRequest(http.MethodPost, AddPromDatasource, body)
 	if err != nil {
-		// do not log url or req body as they contain sensitive data
-		impl.logger.Errorw("error while creating http request", "destinationURL", impl.config.DestinationURL, "err", err)
+		impl.logger.Errorw("error while creating http request", "err", err)
 		return nil, err
 	}
-	req.Header.Set("X-Grafana-Org-Id", strconv.Itoa(impl.config.GrafanaOrgId))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := impl.client.Do(req)
+	status, resBody, err := impl.executeRequest(req)
 	if err != nil {
-		impl.logger.Errorw("err", err)
 		return nil, err
 	}
-	status := StatusCode(resp.StatusCode)
-	resBody, err := ioutil.ReadAll(resp.Body)
-
 	apiRes := &DatasourceResponse{}
 	if status.IsSuccess() {
-		if err != nil {
-			impl.logger.Errorw("error in grafana communication ", "err", err)
-			return nil, err
-		}
-		err = json.Unmarshal(resBody, apiRes)
-		if err != nil {
+		if err = json.Unmarshal(resBody, apiRes); err != nil {
 			impl.logger.Errorw("error in grafana resp unmarshalling ", "err", err)
 			return nil, err
 		}

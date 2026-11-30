@@ -196,4 +196,24 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: argocd-dex-server
+{{- if .serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argocd-dex-server-sm
+  labels:
+    app.kubernetes.io/component: dex-server
+    app.kubernetes.io/name: argocd-dex-server
+    kind: Prometheus
+    release: devtron
+spec:
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-dex-server
+{{- end }}
 {{- end }}

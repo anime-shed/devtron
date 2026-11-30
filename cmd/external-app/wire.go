@@ -158,6 +158,9 @@ func InitializeApp() (*App, error) {
 		grafana.GetGrafanaClientConfig,
 		grafana.NewGrafanaClientImpl,
 		wire.Bind(new(grafana.GrafanaClient), new(*grafana.GrafanaClientImpl)),
+		grafana.GetConfig,
+		router.NewGrafanaRouterImpl,
+		wire.Bind(new(router.GrafanaRouter), new(*router.GrafanaRouterImpl)),
 		asyncProvider.WireSet,
 
 		commonEnforcementFunctionsUtil.NewCommonEnforcementUtilImpl,

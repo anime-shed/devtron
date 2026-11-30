@@ -27,7 +27,7 @@ import (
 )
 
 type GrafanaRouter interface {
-	initGrafanaRouter(router *mux.Router)
+	InitGrafanaRouter(router *mux.Router)
 }
 
 type GrafanaRouterImpl struct {
@@ -58,6 +58,6 @@ func NewGrafanaRouterImpl(logger *zap.SugaredLogger, grafanaCfg *grafana.Config)
 	return router, nil
 }
 
-func (router GrafanaRouterImpl) initGrafanaRouter(grafanaRouter *mux.Router) {
+func (router GrafanaRouterImpl) InitGrafanaRouter(grafanaRouter *mux.Router) {
 	grafanaRouter.PathPrefix("").HandlerFunc(router.grafanaProxy)
 }
