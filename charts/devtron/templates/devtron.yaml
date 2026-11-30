@@ -209,12 +209,12 @@ data:
     {{- if and $.Values.security.enabled $.Values.security.clair.enabled }}
       {{- $modules = append $modules "security.clair" }}
     {{- end }}
-    {{- if $.Values.monitoring.grafana.enabled }}
-      {{- $modules = append $modules "monitoring.grafana" }}
-    {{- end }}
     {{- if ($argocdEnabled.enabled) }}
       {{- $modules = append $modules "argo-cd" }}
     {{- end }}
+  {{- end }}
+  {{- if $.Values.monitoring.grafana.enabled }}
+    {{- $modules = append $modules "monitoring.grafana" }}
   {{- end }}
   POSTGRES_MIGRATED: "14"
   INSTALLED_MODULES: {{ if $modules }}{{ printf "'%s'" (join "," $modules) }}{{ else }}""{{ end }}

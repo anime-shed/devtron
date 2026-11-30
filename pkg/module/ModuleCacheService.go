@@ -26,6 +26,7 @@ import (
 	serverDataStore "github.com/devtron-labs/devtron/pkg/server/store"
 	"github.com/devtron-labs/devtron/pkg/team"
 	util2 "github.com/devtron-labs/devtron/util"
+	"github.com/go-pg/pg"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -81,6 +82,11 @@ func NewModuleCacheServiceImpl(logger *zap.SugaredLogger, K8sUtil *k8s.K8sServic
 		}
 	}
 
+	err := impl.reconcileInstalledModules()
+	if err != nil {
+		return nil, err
+	}
+
 	// if devtron user type is OSS_HELM then only installer object and modules installation is useful
 	if serverEnvConfig.DevtronInstallationType == serverBean.DevtronInstallationTypeOssHelm {
 		// listen in installer object to save status in-memory
@@ -105,6 +111,44 @@ func (impl *ModuleCacheServiceImpl) updateModuleToInstalled(moduleName string) e
 	err := impl.moduleRepository.Save(module)
 	if err != nil {
 		log.Println("Error while saving module.", "moduleName", moduleName, "error", err)
+		return err
+	}
+	return nil
+}
+
+func (impl *ModuleCacheServiceImpl) reconcileInstalledModules() error {
+	for _, moduleName := range impl.moduleEnvConfig.InstalledModules {
+		if len(moduleName) == 0 || moduleName == bean.ModuleNameCiCd {
+			continue
+		}
+		err := impl.reconcileInstalledModule(moduleName)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (impl *ModuleCacheServiceImpl) reconcileInstalledModule(moduleName string) error {
+	module, err := impl.moduleRepository.FindOne(moduleName)
+	if err != nil {
+		if err == pg.ErrNoRows {
+			return impl.updateModuleToInstalled(moduleName)
+		}
+		log.Println("Error while checking module.", "moduleName", moduleName, "error", err)
+		return err
+	}
+	if module.Status == bean.ModuleStatusInstalled || module.Status == bean.ModuleStatusInstalling {
+		return nil
+	}
+	module.Status = bean.ModuleStatusInstalled
+	module.UpdatedOn = time.Now()
+	if len(module.Version) == 0 {
+		module.Version = impl.serverDataStore.CurrentVersion
+	}
+	err = impl.moduleRepository.Update(module)
+	if err != nil {
+		log.Println("Error while reconciling installed module.", "moduleName", moduleName, "error", err)
 		return err
 	}
 	return nil
