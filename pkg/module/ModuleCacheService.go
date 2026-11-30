@@ -118,7 +118,7 @@ func (impl *ModuleCacheServiceImpl) updateModuleToInstalled(moduleName string) e
 
 func (impl *ModuleCacheServiceImpl) reconcileInstalledModules() error {
 	for _, moduleName := range impl.moduleEnvConfig.InstalledModules {
-		if len(moduleName) == 0 || moduleName == bean.ModuleNameCiCd {
+		if len(moduleName) == 0 || impl.shouldDeferCicdReconciliation(moduleName) {
 			continue
 		}
 		err := impl.reconcileInstalledModule(moduleName)
@@ -127,6 +127,10 @@ func (impl *ModuleCacheServiceImpl) reconcileInstalledModules() error {
 		}
 	}
 	return nil
+}
+
+func (impl *ModuleCacheServiceImpl) shouldDeferCicdReconciliation(moduleName string) bool {
+	return moduleName == bean.ModuleNameCiCd && impl.serverEnvConfig != nil && impl.serverEnvConfig.DevtronSelfUpdateEnabled
 }
 
 func (impl *ModuleCacheServiceImpl) reconcileInstalledModule(moduleName string) error {
