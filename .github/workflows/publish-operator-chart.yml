@@ -21,6 +21,8 @@ jobs:
   publish-chart:
     name: Package and push devtron-operator chart
     runs-on: ubuntu-latest
+    env:
+      GHCR_VISIBILITY_TOKEN: ${{ secrets.GHCR_VISIBILITY_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,4 +46,14 @@ jobs:
         run: |
           chart_package=$(find tmp-chart-package -name 'devtron-operator-*.tgz' -print -quit)
           test -n "$chart_package"
-          helm push "$chart_package" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          helm push "$chart_package" "oci://ghcr.io/${{ github.repository_owner }}"
+
+      - name: Make GHCR package public when configured
+        if: ${{ env.GHCR_VISIBILITY_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ env.GHCR_VISIBILITY_TOKEN }}
+        run: gh api -X PATCH "/user/packages/container/devtron-operator" -f visibility=public
+
+      - name: Package visibility note
+        if: ${{ env.GHCR_VISIBILITY_TOKEN == '' }}
+        run: echo "::notice::GHCR creates new packages as private. Set ghcr.io/${{ github.repository_owner }}/devtron-operator to Public once in Package settings, or configure GHCR_VISIBILITY_TOKEN with write:packages access."
