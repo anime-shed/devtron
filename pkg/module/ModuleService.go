@@ -296,6 +296,9 @@ func (impl ModuleServiceImpl) HandleModuleAction(userId int32, moduleName string
 	impl.logger.Debugw("handling module action request", "moduleName", moduleName, "userId", userId, "payload", moduleActionRequest)
 
 	//check if can update server
+	if !impl.serverEnvConfig.DevtronSelfUpdateEnabled {
+		return nil, errors.New("module installation from Devtron is disabled; manage modules externally with Helm")
+	}
 	if impl.serverEnvConfig.DevtronInstallationType != serverBean.DevtronInstallationTypeOssHelm {
 		return nil, errors.New("module installation is not allowed")
 	}

@@ -1,3 +1,4 @@
+{{- if $.Values.installer.inception.enabled }}
 {{- if .Values.installer.modules }}
 {{- with .Values.installer.modules }}
 {{- range . }}
@@ -118,6 +119,7 @@ spec:
       restartPolicy: Always
       serviceAccountName: installer
       terminationGracePeriodSeconds: 30
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

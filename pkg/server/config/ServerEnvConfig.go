@@ -44,6 +44,7 @@ type ServerEnvConfig struct {
 	DevtronOperatorBasePath                     string `env:"DEVTRON_OPERATOR_BASE_PATH" envDefault:"" description:"Base path for devtron operator, used to find the helm charts and values files"`
 	DevtronInstallerModulesPath                 string `env:"DEVTRON_INSTALLER_MODULES_PATH" envDefault:"installer.modules" description:"Path to devtron installer modules, used to find the helm charts and values files"`
 	DevtronInstallerReleasePath                 string `env:"DEVTRON_INSTALLER_RELEASE_PATH" envDefault:"installer.release" description:"Path to devtron installer release, used to find the helm charts and values files"`
+	DevtronSelfUpdateEnabled                    bool   `env:"DEVTRON_SELF_UPDATE_ENABLED" envDefault:"false" description:"Allow Devtron UI/API to mutate its own Helm release"`
 	ErrorEncounteredOnGettingDevtronHelmRelease error
 }
 

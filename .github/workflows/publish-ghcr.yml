@@ -1,4 +1,4 @@
-name: Publish backend image
+name: Publish backend images
 
 on:
   push:
@@ -11,16 +11,24 @@ permissions:
   packages: write
 
 concurrency:
-  group: publish-hyperion-${{ github.ref }}
+  group: publish-backend-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   publish:
-    name: Build and publish hyperion
+    name: Build and publish ${{ matrix.package-name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package-name: hyperion
+            dockerfile: DockerfileEA
+          - package-name: devtron
+            dockerfile: Dockerfile
     env:
-      IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/hyperion
-      PACKAGE_NAME: hyperion
+      IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/${{ matrix.package-name }}
+      PACKAGE_NAME: ${{ matrix.package-name }}
       GHCR_VISIBILITY_TOKEN: ${{ secrets.GHCR_VISIBILITY_TOKEN }}
     steps:
       - name: Checkout
@@ -47,13 +55,13 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: DockerfileEA
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=hyperion
-          cache-to: type=gha,mode=max,scope=hyperion
+          cache-from: type=gha,scope=${{ matrix.package-name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.package-name }}
 
       - name: Make GHCR package public when configured
         if: ${{ env.GHCR_VISIBILITY_TOKEN != '' }}
