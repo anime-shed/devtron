@@ -33,6 +33,7 @@ jobs:
       - name: Package chart
         working-directory: charts/devtron
         run: |
+          helm dependency build
           helm lint .
           mkdir -p ../../tmp-chart-package
           helm package . --destination ../../tmp-chart-package

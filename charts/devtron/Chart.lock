@@ -1,0 +1,12 @@
+dependencies:
+- name: argo-cd
+  repository: https://argoproj.github.io/argo-helm
+  version: 7.7.15
+- name: security
+  repository: https://helm.devtron.ai
+  version: 0.2.2
+- name: redis
+  repository: https://groundhog2k.github.io/helm-charts/
+  version: 2.4.0
+digest: sha256:f42601627ee2d35d960dcd0dd8fedbdac91dac57711cc43bc7bf2e176591e6bd
+generated: "2026-11-29T14:46:52.4385472Z"
