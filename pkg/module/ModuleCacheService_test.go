@@ -21,6 +21,7 @@ import (
 
 	"github.com/devtron-labs/devtron/pkg/module/bean"
 	moduleRepo "github.com/devtron-labs/devtron/pkg/module/repo"
+	serverEnvConfig "github.com/devtron-labs/devtron/pkg/server/config"
 	serverDataStore "github.com/devtron-labs/devtron/pkg/server/store"
 	"github.com/go-pg/pg"
 	"github.com/stretchr/testify/assert"
@@ -111,13 +112,14 @@ func TestReconcileInstalledModules(t *testing.T) {
 		assert.Equal(t, bean.ModuleStatusInstalling, repository.modules[bean.ModuleNameMonitoringGrafana].Status)
 	})
 
-	t.Run("does not reconcile cicd through the generic module path", func(t *testing.T) {
+	t.Run("does not reconcile cicd through the generic module path when self update is enabled", func(t *testing.T) {
 		repository := newFakeModuleRepository(&moduleRepo.Module{
 			Name:   bean.ModuleNameCiCd,
 			Status: bean.ModuleStatusNotInstalled,
 		})
 		service := &ModuleCacheServiceImpl{
 			moduleEnvConfig:  &bean.ModuleEnvConfig{InstalledModules: []string{bean.ModuleNameCiCd}},
+			serverEnvConfig:  &serverEnvConfig.ServerEnvConfig{DevtronSelfUpdateEnabled: true},
 			serverDataStore:  &serverDataStore.ServerDataStore{CurrentVersion: "v1.1.0"},
 			moduleRepository: repository,
 		}
@@ -126,5 +128,23 @@ func TestReconcileInstalledModules(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, bean.ModuleStatusNotInstalled, repository.modules[bean.ModuleNameCiCd].Status)
+	})
+
+	t.Run("reconciles externally managed cicd installation", func(t *testing.T) {
+		repository := newFakeModuleRepository(&moduleRepo.Module{
+			Name:   bean.ModuleNameCiCd,
+			Status: bean.ModuleStatusNotInstalled,
+		})
+		service := &ModuleCacheServiceImpl{
+			moduleEnvConfig:  &bean.ModuleEnvConfig{InstalledModules: []string{bean.ModuleNameCiCd}},
+			serverEnvConfig:  &serverEnvConfig.ServerEnvConfig{DevtronSelfUpdateEnabled: false},
+			serverDataStore:  &serverDataStore.ServerDataStore{CurrentVersion: "v1.2.0"},
+			moduleRepository: repository,
+		}
+
+		err := service.reconcileInstalledModules()
+
+		require.NoError(t, err)
+		assert.Equal(t, bean.ModuleStatusInstalled, repository.modules[bean.ModuleNameCiCd].Status)
 	})
 }
