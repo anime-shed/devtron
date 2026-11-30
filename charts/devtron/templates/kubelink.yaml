@@ -72,6 +72,9 @@ spec:
             - name: app
               containerPort: 50051
               protocol: TCP
+            - name: metrics
+              containerPort: {{ $.Values.components.kubelink.healthPort }}
+              protocol: TCP
           env:
             - name: DEVTRON_APP_NAME
               value: kubelink
@@ -134,9 +137,32 @@ spec:
       port: 50051
       protocol: TCP
       targetPort: app
+    - name: metrics
+      port: {{ .healthPort }}
+      protocol: TCP
+      targetPort: metrics
   selector:
     app: kubelink
   sessionAffinity: None
   type: ClusterIP
+{{- if .serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kubelink-sm
+  labels:
+    app: kubelink
+    kind: Prometheus
+    release: devtron
+spec:
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+  selector:
+    matchLabels:
+      app: kubelink
+{{- end }}
   clusterIP: None
 {{- end }}

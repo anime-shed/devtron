@@ -121,6 +121,7 @@ func (impl EnvironmentServiceImpl) GetDataSourceName(bean *bean2.EnvironmentBean
 		}
 		datasource.Name = data.Name
 		datasource.Id = bean.DataSourceId
+		datasource.Uid = data.Uid
 		return datasource, nil
 	}
 }

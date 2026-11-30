@@ -173,7 +173,7 @@ data:
 {{- if $.Values.monitoring }}
 {{- if $.Values.monitoring.grafana }}
 {{- if $.Values.monitoring.grafana.enabled }}
-  GRAFANA_URL: "http://%s:%s@devtron-grafana.devtroncd/grafana"
+  GRAFANA_URL: "http://devtron-grafana.devtroncd/grafana"
   GRAFANA_HOST: "devtron-grafana.devtroncd"
   GRAFANA_PORT: "80"
   GRAFANA_NAMESPACE: "devtroncd"
@@ -325,6 +325,19 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- if $.Values.monitoring.grafana.enabled }}
+            - name: GRAFANA_HOST
+              value: devtron-grafana
+            - name: GRAFANA_PORT
+              value: "80"
+            - name: GRAFANA_URL
+              value: "http://devtron-grafana.devtroncd/grafana"
+            - name: GRAFANA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: devtron-grafana-cred-secret
+                  key: admin-password
+            {{- end }}
           envFrom:
           - configMapRef:
               name: devtron-cm

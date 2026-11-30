@@ -71,5 +71,6 @@ const (
 
 type DataSourceMetaData struct {
 	Id   int    `json:"id"`
+	Uid  string `json:"uid,omitempty"`
 	Name string `json:"name"`
 }

@@ -47,6 +47,7 @@ import (
 	"github.com/devtron-labs/devtron/client/dashboard"
 	"github.com/devtron-labs/devtron/util"
 	"github.com/gorilla/mux"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 	"net/http"
 )
@@ -91,6 +92,7 @@ type MuxRouter struct {
 	userResourceRouter              userResource.Router
 	infraOverviewRouter             router.InfraOverviewRouter
 	globalAuthorisationConfigRouter globalConfigAPI.AuthorisationConfigRouter
+	grafanaRouter                   router.GrafanaRouter
 }
 
 func NewMuxRouter(
@@ -128,6 +130,7 @@ func NewMuxRouter(
 	userResourceRouter userResource.Router,
 	infraOverviewRouter router.InfraOverviewRouter,
 	globalAuthorisationConfigRouter globalConfigAPI.AuthorisationConfigRouter,
+	grafanaRouter router.GrafanaRouter,
 ) *MuxRouter {
 	r := &MuxRouter{
 		Router:                          mux.NewRouter(),
@@ -168,6 +171,7 @@ func NewMuxRouter(
 		userResourceRouter:              userResourceRouter,
 		infraOverviewRouter:             infraOverviewRouter,
 		globalAuthorisationConfigRouter: globalAuthorisationConfigRouter,
+		grafanaRouter:                   grafanaRouter,
 	}
 	return r
 }
@@ -186,6 +190,7 @@ func (r *MuxRouter) Init() {
 		}
 		_, _ = writer.Write(b)
 	})
+	r.Router.Handle("/metrics", promhttp.Handler())
 	baseRouter := r.Router.PathPrefix("/orchestrator/").Subrouter()
 	baseRouter.Path("/version").HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -221,6 +226,9 @@ func (r *MuxRouter) Init() {
 	})
 	dashboardRouter := r.Router.PathPrefix("/dashboard").Subrouter()
 	r.dashboardRouter.InitDashboardRouter(dashboardRouter)
+
+	grafanaRouter := r.Router.PathPrefix("/grafana").Subrouter()
+	r.grafanaRouter.InitGrafanaRouter(grafanaRouter)
 
 	HelmApplicationSubRouter := r.Router.PathPrefix("/orchestrator/application").Subrouter()
 	r.helmAppRouter.InitAppListRouter(HelmApplicationSubRouter)

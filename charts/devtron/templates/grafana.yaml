@@ -1,8 +1,45 @@
 {{- if $.Values.installer.modules }}
-{{- if has "cicd" $.Values.installer.modules }}
 {{- if $.Values.monitoring }}
 {{- if $.Values.monitoring.grafana }}
 {{- if $.Values.monitoring.grafana.enabled }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: devtron-grafana-cred-secret
+  annotations:
+    "helm.sh/hook": pre-install, pre-upgrade
+    "helm.sh/resource-policy": keep
+type: Opaque
+data:
+  admin-user: YWRtaW4=
+  admin-password: {{ include "getOrGeneratePass" (dict "Namespace" "devtroncd" "Kind" "Secret" "Name" "devtron-grafana-cred-secret" "Key" "admin-password") }}
+---
+{{- if $.Values.configs.PROMETHEUS_URL }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: devtron-grafana-prometheus-datasource
+  namespace: devtroncd
+  labels:
+    grafana_datasource: "1"
+    app.kubernetes.io/name: grafana
+    app.kubernetes.io/instance: devtron
+data:
+  devtron-prometheus.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus-devtron
+        uid: devtron-prometheus
+        type: prometheus
+        access: proxy
+        orgId: 2
+        isDefault: true
+        url: {{ $.Values.configs.PROMETHEUS_URL | quote }}
+        jsonData:
+          httpMethod: POST
+          timeInterval: 30s
+---
+{{- end }}
 {{- if .Capabilities.APIVersions.Has "batch/v1/Job" }}
 apiVersion: batch/v1
 {{- else -}}
@@ -19,7 +56,7 @@ spec:
       serviceAccountName: devtron
       containers:
       - name: grafana-restart
-        image: {{ include "common.image" (dict "component" $.Values.components.migrator "global" $.Values.global "extraImage" $.Values.components.migrator.kubectlImage ) }}
+        image: {{ $.Values.monitoring.grafana.grafanaOrgJob.kubectlImage }}
         command: ["sh", "/tmp/kubectl-grafana.sh"]
         envFrom:
         - configMapRef:
@@ -29,7 +66,7 @@ spec:
             mountPath: "/tmp/"
       initContainers:
       - name: grafana-org
-        image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana "global" $.Values.global "extraImage" $.Values.monitoring.grafana.grafanaOrgJob.curlImage ) }}
+        image: {{ $.Values.monitoring.grafana.grafanaOrgJob.curlImage }}
         command: ["sh","/tmp/org.sh"]
         env:
           - name: GRAFANA_PASSWORD
@@ -62,23 +99,14 @@ data:
 
     until nc -z devtron-grafana 80 > /dev/null; do echo Waiting for grafana to be ready; sleep 2; done;
     grafanaUrl="http://admin:${GRAFANA_PASSWORD}@devtron-grafana.devtroncd/grafana"
-    echo $grafanaUrl
-    ORG_ID=$( curl -d '{"name":"devtron-metrics-view"}' -H "Content-Type: application/json" -X POST "${grafanaUrl}/api/orgs" )
+    ORG_ID=$( curl -sS -d '{"name":"devtron-metrics-view"}' -H "Content-Type: application/json" -X POST "${grafanaUrl}/api/orgs" )
     echo $ORG_ID
 
-    curl -X POST "${grafanaUrl}/api/user/using/2";
-    
-    curl -X PUT -H "Content-Type: application/json" -d '{"homeDashboardId":0,"theme":"light","timezone":"browser"}' "${grafanaUrl}/api/org/preferences";
+    curl -sS -X POST "${grafanaUrl}/api/user/using/2";
 
-    curl "${grafanaUrl}/api/datasources" -H 'content-type: application/json' -H 'x-grafana-org-id: 2' --data '{"name":"Prometheus-devtron-demo","type":"prometheus","access":"proxy","isDefault":true}'
+    curl -sS -X PUT -H "Content-Type: application/json" -d '{"homeDashboardId":0,"theme":"light","timezone":"browser"}' "${grafanaUrl}/api/org/preferences";
 
-    curl "${grafanaUrl}/api/datasources/2" -X PUT \
-        -H 'content-type: application/json' \
-        -H 'x-grafana-org-id: 2' \
-        --data '{"id": 2 ,
-        "orgId": 2,
-        "name":"Prometheus-devtron-demo","type":"prometheus","access":"proxy",
-        "basicAuth":false,"jsonData":{},"version":1}'
+    curl -sS "${grafanaUrl}/api/datasources" -H 'content-type: application/json' -H 'x-grafana-org-id: 2' --data '{"name":"Prometheus-devtron-demo","type":"prometheus","access":"proxy","isDefault":true}'
   
   kubectl-grafana.sh: |-
     cat <<EOF | kubectl -n devtroncd apply -f -
@@ -210,7 +238,7 @@ data:
     apiVersion: 1
     providers:
     - name: 'sidecarProvider'
-      orgId: 1
+      orgId: 2
       folder: ''
       type: file
       disableDeletion: false
@@ -256,7 +284,15 @@ data:
     allow_org_create = true
   dashboardproviders.yaml: |
     apiVersion: 1
-    providers: []
+    providers:
+    - disableDeletion: true
+      editable: false
+      folder: ""
+      name: devtron-provider
+      options:
+        path: /var/lib/grafana/dashboards/devtron-provider
+      orgId: 2
+      type: file
   download_dashboards.sh: |
     #!/usr/bin/env sh
     set -euf
@@ -504,7 +540,7 @@ spec:
       app.kubernetes.io/name: grafana
       app.kubernetes.io/instance: devtron
   strategy:
-    type: RollingUpdate
+    type: Recreate
   template:
     metadata:
       labels:
@@ -519,7 +555,7 @@ spec:
       {{- include "common.schedulerConfig" (dict "nodeSelector" $.Values.monitoring.grafana.nodeSelector "tolerations" $.Values.monitoring.grafana.tolerations "imagePullSecrets" $.Values.monitoring.grafana.imagePullSecrets "global" $.Values.global) | indent 6 }}
       initContainers:
         - name: init-chown-data
-          image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana "global" $.Values.global "extraImage" $.Values.monitoring.grafana.busyboxImage ) }}
+          image: {{ $.Values.monitoring.grafana.busyboxImage }}
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: false
@@ -533,7 +569,7 @@ spec:
             - name: storage
               mountPath: "/var/lib/grafana"
         - name: download-dashboards
-          image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana "global" $.Values.global "extraImage" $.Values.monitoring.grafana.grafanaDashboards.curlImage ) }}
+          image: {{ $.Values.monitoring.grafana.grafanaDashboards.curlImage }}
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh"]
           args: [ "-c", "mkdir -p /var/lib/grafana/dashboards/default && /bin/sh /etc/grafana/download_dashboards.sh" ]
@@ -549,13 +585,17 @@ spec:
             - name: storage
               mountPath: "/var/lib/grafana"
         - name: grafana-sc-datasources
-          image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana.grafanaDashboards "global" $.Values.global ) }}
+          image: {{ $.Values.monitoring.grafana.grafanaDashboards.image }}
           imagePullPolicy: IfNotPresent
           env:
             - name: METHOD
               value: LIST
             - name: LABEL
               value: "grafana_datasource"
+            - name: LABEL_VALUE
+              value: "1"
+            - name: NAMESPACE
+              value: ALL
             - name: FOLDER
               value: "/etc/grafana/provisioning/datasources"
             - name: RESOURCE
@@ -568,13 +608,17 @@ spec:
       containers:
       {{- with $.Values.monitoring.grafana.grafanaDashboards }}
         - name: grafana-sc-dashboard
-          image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana.grafanaDashboards "global" $.Values.global ) }}
+          image: {{ $.Values.monitoring.grafana.grafanaDashboards.image }}
           imagePullPolicy: {{ .imagePullPolicy }}
           env:
             - name: METHOD
-              value:
+              value: WATCH
             - name: LABEL
               value: "grafana_dashboard"
+            - name: LABEL_VALUE
+              value: "1"
+            - name: NAMESPACE
+              value: ALL
             - name: FOLDER
               value: "/tmp/dashboards"
             - name: RESOURCE
@@ -595,7 +639,7 @@ spec:
           {{- end }}
       {{- with $.Values.monitoring.grafana}}
         - name: grafana
-          image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana "global" $.Values.global ) }}
+          image: {{ $.Values.monitoring.grafana.image }}
           imagePullPolicy: {{ .imagePullPolicy }}
           volumeMounts:
             - name: config
@@ -683,7 +727,7 @@ spec:
   {{- include "common.schedulerConfig" (dict "nodeSelector" $.Values.monitoring.grafana.nodeSelector "tolerations" $.Values.monitoring.grafana.tolerations "imagePullSecrets" $.Values.monitoring.grafana.imagePullSecrets "global" $.Values.global) | indent 2 }}
   containers:
     - name: devtron-test
-      image: {{ include "common.image" (dict "component" $.Values.monitoring.grafana "global" $.Values.global "extraImage" $.Values.monitoring.grafana.batsImage ) }}
+      image: {{ $.Values.monitoring.grafana.batsImage }}
       imagePullPolicy: "IfNotPresent"
       command: ["/opt/bats/bin/bats", "-t", "/tests/run.sh"]
       volumeMounts:
@@ -695,7 +739,6 @@ spec:
     configMap:
       name: devtron-grafana-test
   restartPolicy: OnFailure
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
