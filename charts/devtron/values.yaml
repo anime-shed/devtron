@@ -485,7 +485,7 @@ monitoring:
     resources: {}
     grafanaOrgJob:
       curlImage: docker.io/curlimages/curl:8.23.0
-      kubectlImage: quay.io/devtron/kubectl:latest
+      kubectlImage: docker.io/alpine/kubectl:1.34.1
     grafanaDashboards:
       image: "quay.io/kiwigrid/k8s-sidecar:2.14.3"
       curlImage: "docker.io/curlimages/curl:8.23.0"
