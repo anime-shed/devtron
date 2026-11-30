@@ -41,13 +41,15 @@ nfs:
   enabled: false
 extraManifests: []
 installer:
-  repo: "devtron-labs/devtron"
-  release: "v2.2.1"
+  repo: "anime-shed/devtron"
+  release: "v1.2.0"
   registry: ""
   image: inception
   tag: 473deaa4-185-21582
   source: "github" # Available options are github and gitee
   modules: [] # Available options are cicd and monitoring.grafana
+  inception:
+    enabled: false
   openshift: false # Set this to true if you are installing on openshift
   production_overrides: "" # Set true if you want to use this Devtron stack in Production (This will require more resources)
 # Change the below values for full mode only
@@ -96,6 +98,7 @@ components:
         ENABLE_RESOURCE_SCAN: "true"
         FEATURE_CODE_MIRROR_ENABLE: "true"
         FEATURE_GROUPED_APP_LIST_FILTERS_ENABLE: "true"
+        DEVTRON_SELF_UPDATE_ENABLED: "false"
     registry: "ghcr.io/anime-shed"
     image: "dashboard"
     tag: "latest"
@@ -105,7 +108,8 @@ components:
     registry: "ghcr.io/anime-shed"
     image: "hyperion"
     tag: "latest"
-    cicdImage: "devtron:d12a1cfa-434-39870"
+    cicdImage: "devtron"
+    cicdImageTag: "latest"
     imagePullPolicy: Always
     customOverrides: {}
     healthPort: 8080

@@ -1,7 +1,7 @@
 apiVersion: v2
 name: devtron-operator
-appVersion: 1.1.1
-description: Chart to configure and install Devtron. Devtron is a Kubernetes Orchestration system.
+appVersion: 1.2.0
+description: FieldAssist forked chart to configure and install Devtron. Devtron is a Kubernetes Orchestration system.
 keywords:
   - Devtron
   - Kubernetes
@@ -10,10 +10,9 @@ keywords:
   - Deployment
   - argocd
   - Hyperion
-engine: gotpl
-version: 1.1.1
+version: 1.2.0
 sources:
-  - https://github.com/devtron-labs/charts
+  - https://github.com/anime-shed/devtron
 dependencies:
 - name: argo-cd
   version: "7.7.15"

@@ -133,6 +133,9 @@ func (impl ServerServiceImpl) HandleServerAction(userId int32, serverActionReque
 	impl.logger.Debugw("handling server action request", "userId", userId, "payload", serverActionRequest)
 
 	// check if can update server
+	if !impl.serverEnvConfig.DevtronSelfUpdateEnabled {
+		return nil, errors.New("server upgrades from Devtron are disabled; upgrade the Helm release externally")
+	}
 	if impl.serverEnvConfig.DevtronInstallationType != serverBean.DevtronInstallationTypeOssHelm {
 		return nil, errors.New("server up-gradation is not allowed")
 	}
