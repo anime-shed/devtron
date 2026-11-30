@@ -478,17 +478,17 @@ monitoring:
   grafana:
     enabled: false
     registry: ""
-    image: "docker.io/grafana/grafana:13.2.4-distroless"
-    busyboxImage: "docker.io/library/busybox:1.36.1"
+    image: "docker.io/grafana/grafana:13.3.2-distroless"
+    busyboxImage: "docker.io/library/busybox:1.38.0"
     batsImage: "quay.io/devtron/bats:v1.4.1"
     imagePullPolicy: IfNotPresent
     resources: {}
     grafanaOrgJob:
-      curlImage: docker.io/curlimages/curl:8.12.1
+      curlImage: docker.io/curlimages/curl:8.23.0
       kubectlImage: quay.io/devtron/kubectl:latest
     grafanaDashboards:
-      image: "quay.io/kiwigrid/k8s-sidecar:2.14.1"
-      curlImage: "docker.io/curlimages/curl:8.12.1"
+      image: "quay.io/kiwigrid/k8s-sidecar:2.14.3"
+      curlImage: "docker.io/curlimages/curl:8.23.0"
       imagePullPolicy: IfNotPresent
       resources: {}
     persistence:
