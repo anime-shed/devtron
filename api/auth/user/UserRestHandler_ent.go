@@ -53,7 +53,7 @@ func (handler UserRestHandlerImpl) checkRBACForUserCreate(token string, requestS
 			if len(groupRoles) > 0 {
 				for _, groupRole := range groupRoles {
 					switch {
-					case groupRole.Action == bean2.ACTION_SUPERADMIN:
+					case groupRole.Action == bean2.ACTION_SUPERADMIN || groupRole.Action == bean2.ACTION_SUPER_READ_ONLY:
 						isAuthorised = isActionUserSuperAdmin
 					case groupRole.AccessType == bean2.APP_ACCESS_TYPE_HELM || groupRole.Entity == bean2.EntityJobs:
 						isAuthorised = isActionUserSuperAdmin
@@ -83,9 +83,9 @@ func (handler UserRestHandlerImpl) checkRBACForUserCreate(token string, requestS
 func (handler UserRestHandlerImpl) checkRBACForUserUpdate(token string, userInfo *bean2.UserInfo, isUserAlreadySuperAdmin bool, eliminatedRoleFilters,
 	eliminatedGroupRoles []*repository.RoleModel, mapOfExistingUserRoleGroup map[string]bool) (isAuthorised bool, err error) {
 	isActionUserSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*")
-	requestSuperAdmin := userInfo.SuperAdmin
-	if (requestSuperAdmin || isUserAlreadySuperAdmin) && !isActionUserSuperAdmin {
-		//if user is going to be provided with super-admin access or already a super-admin then the action user should be a super-admin
+	requestSuperRole := userInfo.SuperAdmin || userInfo.SuperReadOnly
+	if (requestSuperRole || isUserAlreadySuperAdmin) && !isActionUserSuperAdmin {
+		//if user is going to be provided with super-admin/super-read-only access or already has it then the action user should be a super-admin
 		return false, nil
 	}
 	roleFilters := userInfo.RoleFilters
@@ -143,7 +143,7 @@ func (handler UserRestHandlerImpl) checkRBACForUserUpdate(token string, userInfo
 				if len(groupRoles) > 0 {
 					for _, groupRole := range groupRoles {
 						switch {
-						case groupRole.Action == bean2.ACTION_SUPERADMIN:
+						case groupRole.Action == bean2.ACTION_SUPERADMIN || groupRole.Action == bean2.ACTION_SUPER_READ_ONLY:
 							isAuthorised = isActionUserSuperAdmin
 						case groupRole.AccessType == bean2.APP_ACCESS_TYPE_HELM || groupRole.Entity == bean2.EntityJobs:
 							isAuthorised = isActionUserSuperAdmin
@@ -176,6 +176,9 @@ func (handler UserRestHandlerImpl) CheckRbacForUserDelete(token string, user *be
 	}
 	isAuthorised = isActionUserSuperAdmin
 	if !isAuthorised {
+		if user.SuperAdmin || user.SuperReadOnly {
+			return false
+		}
 		if user.RoleFilters != nil && len(user.RoleFilters) > 0 {
 			for _, filter := range user.RoleFilters {
 				if filter.AccessType == bean2.APP_ACCESS_TYPE_HELM || filter.Entity == bean2.EntityJobs {
@@ -215,7 +218,7 @@ func (handler UserRestHandlerImpl) checkRBACForRoleGroupUpdate(token string, gro
 		if groupInfo.RoleFilters != nil && len(groupInfo.RoleFilters) > 0 { //auth check inside roleFilters
 			for _, filter := range groupInfo.RoleFilters {
 				switch {
-				case filter.Action == bean2.ACTION_SUPERADMIN:
+				case filter.Action == bean2.ACTION_SUPERADMIN || filter.Action == bean2.ACTION_SUPER_READ_ONLY:
 					isAuthorised = isActionUserSuperAdmin
 				case filter.AccessType == bean2.APP_ACCESS_TYPE_HELM || filter.Entity == bean2.EntityJobs:
 					isAuthorised = isActionUserSuperAdmin
@@ -266,7 +269,7 @@ func (handler UserRestHandlerImpl) checkRBACForRoleGroupDelete(token string, use
 		if userGroup.RoleFilters != nil && len(userGroup.RoleFilters) > 0 { //auth check inside roleFilters
 			for _, filter := range userGroup.RoleFilters {
 				switch {
-				case filter.Action == bean2.ACTION_SUPERADMIN:
+				case filter.Action == bean2.ACTION_SUPERADMIN || filter.Action == bean2.ACTION_SUPER_READ_ONLY:
 					isAuthorised = isActionUserSuperAdmin
 				case filter.AccessType == bean2.APP_ACCESS_TYPE_HELM || filter.Entity == bean2.EntityJobs:
 					isAuthorised = isActionUserSuperAdmin

@@ -148,3 +148,26 @@ func TestGetUserIdsHonoringFilters_DoesNotPaginate(t *testing.T) {
 	assert.Contains(t, preFixParams, bean.DefaultSize, "pre-fix query binds the default page size")
 	assert.NotEqual(t, preFixQuery, repo.gotQuery, "fixed query must differ from the paginated pre-fix query")
 }
+
+func TestGetUserIdsHonoringFilters_AccessAndActivityFiltersAreConcrete(t *testing.T) {
+	testCases := []struct {
+		name    string
+		request *bean.ListingRequest
+	}{
+		{name: "role type", request: &bean.ListingRequest{RoleTypes: []string{"super_admin"}}},
+		{name: "activity", request: &bean.ListingRequest{Activity: "never"}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			repo := &fakeUserRepoForFilterTest{modelsToRet: []repository.UserModel{{Id: 42, EmailId: "user@example.com"}}}
+			impl := newTestUserServiceForFilterTest(repo)
+
+			ids, err := impl.getUserIdsHonoringFilters(testCase.request)
+
+			assert.NoError(t, err)
+			assert.Equal(t, []int32{42}, ids)
+			assert.True(t, repo.called, "concrete access/activity filters must be resolved instead of rejected as unscoped")
+		})
+	}
+}

@@ -105,6 +105,7 @@ func Create() (*casbin.SyncedEnforcer, error) {
 	log.Println("casbin Policies Loaded Successfully")
 	//adding our key matching func - MatchKeyFunc, to enforcer
 	e.AddFunction("matchKeyByPart", MatchKeyByPartFunc)
+	EnsureSuperReadOnlyPolicies()
 	return e, nil
 }
 
@@ -146,7 +147,16 @@ func CreateV2() (*casbinv2.SyncedEnforcer, error) {
 	log.Println("v2 casbin Policies Loaded Successfully")
 	//adding our key matching func - MatchKeyFunc, to enforcer
 	e2.AddFunction("matchKeyByPart", MatchKeyByPartFunc)
+	EnsureSuperReadOnlyPolicies()
 	return e2, nil
+}
+
+// EnsureSuperReadOnlyPolicies idempotently seeds the get-only Casbin policies for role:super-read-only___.
+func EnsureSuperReadOnlyPolicies() {
+	if (isV2() && e2 == nil) || (!isV2() && e == nil) {
+		return
+	}
+	AddPolicy(SuperReadOnlyPolicies())
 }
 
 func setEnforcerImpl(ref *EnforcerImpl) {
@@ -193,7 +203,7 @@ func AddPolicy(policies []bean.Policy) []bean.Policy {
 			emailIdList[strings.ToLower(string(p.Sub))] = struct{}{}
 		}
 	}
-	if len(policies) != len(failed) {
+	if len(policies) != len(failed) && enforcerImplRef != nil {
 		for emailId := range emailIdList {
 			enforcerImplRef.InvalidateCache(emailId)
 		}
@@ -203,6 +213,9 @@ func AddPolicy(policies []bean.Policy) []bean.Policy {
 
 func LoadPolicy() {
 	defer handlePanic()
+	if enforcerImplRef == nil {
+		return
+	}
 	err := enforcerImplRef.ReloadPolicy()
 	if err != nil {
 		fmt.Println("error in reloading policies", err)
@@ -242,7 +255,7 @@ func RemovePolicy(policies []bean.Policy) []bean.Policy {
 			emailIdList[strings.ToLower(string(p.Sub))] = struct{}{}
 		}
 	}
-	if len(policies) != len(failed) {
+	if len(policies) != len(failed) && enforcerImplRef != nil {
 		for emailId := range emailIdList {
 			enforcerImplRef.InvalidateCache(emailId)
 		}

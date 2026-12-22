@@ -113,6 +113,15 @@ func CheckIfSuperAdminFromRoles(roles []*repository.RoleModel) bool {
 	return false
 }
 
+func CheckIfSuperReadOnlyFromRoles(roles []*repository.RoleModel) bool {
+	for _, role := range roles {
+		if role.Role == bean.SUPERREADONLY {
+			return true
+		}
+	}
+	return false
+}
+
 func ValidateRoleFilters(rolefilters []bean.RoleFilter) error {
 	invalid := false
 	for _, roleFilter := range rolefilters {

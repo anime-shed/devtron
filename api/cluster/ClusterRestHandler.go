@@ -689,7 +689,7 @@ func (impl ClusterRestHandlerImpl) GetAllClusterNamespaces(w http.ResponseWriter
 
 func (impl ClusterRestHandlerImpl) HandleRbacForClusterNamespace(userId int32, token string, clusterNamespaces map[string][]string) (map[string][]string, error) {
 	filteredClusterNamespaces := make(map[string][]string)
-	if ok := impl.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); ok {
+	if casbin.HasAllClusterReadAccess(impl.enforcer, token) {
 		return clusterNamespaces, nil
 	}
 	roles, err := impl.clusterService.FetchRolesFromGroup(userId, token)
@@ -735,10 +735,7 @@ func (impl ClusterRestHandlerImpl) GetClusterNamespaces(w http.ResponseWriter, r
 		return
 	}
 	token := r.Header.Get("token")
-	isActionUserSuperAdmin := false
-	if ok := impl.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); ok {
-		isActionUserSuperAdmin = true
-	}
+	isActionUserSuperAdmin := casbin.HasAllClusterReadAccess(impl.enforcer, token)
 	// extract cluster and handle response on error
 	clusterId, err := common.ExtractIntPathParamWithContext(w, r, "clusterId")
 	if err != nil {
@@ -769,10 +766,7 @@ func (impl ClusterRestHandlerImpl) FindAllForClusterPermission(w http.ResponseWr
 		return
 	}
 	token := r.Header.Get("token")
-	isActionUserSuperAdmin := false
-	if ok := impl.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); ok {
-		isActionUserSuperAdmin = true
-	}
+	isActionUserSuperAdmin := casbin.HasAllClusterReadAccess(impl.enforcer, token)
 	clusterList, err := impl.clusterService.FindAllForClusterByUserId(userId, isActionUserSuperAdmin, token)
 	if err != nil {
 		impl.logger.Errorw("error in deleting cluster", "err", err)

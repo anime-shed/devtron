@@ -552,7 +552,7 @@ func (impl UserCommonServiceImpl) RemoveRolesAndReturnEliminatedPoliciesForGroup
 func (impl UserCommonServiceImpl) checkRbacForARole(role *repository.RoleModel, token string, managerAuth func(resource string, token string, object string) bool) bool {
 	isAuthorised := true
 	switch {
-	case role.Action == bean2.SUPER_ADMIN || role.AccessType == bean2.APP_ACCESS_TYPE_HELM ||
+	case role.Action == bean2.SUPER_ADMIN || role.Action == bean2.SUPER_READ_ONLY || role.AccessType == bean2.APP_ACCESS_TYPE_HELM ||
 		role.AccessType == bean2.APP_ACCESS_TYPE_ARGO || role.AccessType == bean2.APP_ACCESS_TYPE_FLUX ||
 		role.Entity == bean2.EntityJobs:
 		isValidAuth := managerAuth(casbin.ResourceGlobal, token, "*")
@@ -880,7 +880,7 @@ func (impl UserCommonServiceImpl) BuildRoleFiltersAfterMerging(entityProcessors 
 		}
 	}
 	for _, v := range roleFilterMap {
-		if v.Action == bean2.SUPER_ADMIN {
+		if v.Action == bean2.SUPER_ADMIN || v.Action == bean2.SUPER_READ_ONLY {
 			continue
 		}
 		roleFilters = append(roleFilters, *v)

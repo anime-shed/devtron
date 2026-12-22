@@ -67,6 +67,7 @@ func (impl *UserServiceImpl) checkAndPerformOperationsForGroupClaims(tx *pg.Tx, 
 		userInfo.Groups = []string{}
 		userInfo.UserRoleGroup = []userBean.UserRoleGroup{}
 		userInfo.SuperAdmin = false
+		userInfo.SuperReadOnly = false
 		err := tx.Commit()
 		if err != nil {
 			impl.logger.Errorw("error encountered in checkAndPerformOperationsForGroupClaims", "err", err)
@@ -441,7 +442,7 @@ func (impl *UserServiceImpl) createOrUpdateUserRoleGroupsPolices(requestUserRole
 	}
 	for _, item := range userCasbinRoles {
 		if _, ok := newGroupMap[item]; !ok {
-			if item != userBean.SUPERADMIN {
+			if item != userBean.SUPERADMIN && item != userBean.SUPERREADONLY {
 				//check permission for group which is going to eliminate
 				if strings.HasPrefix(item, "group:") {
 					eliminatedPolicies = append(eliminatedPolicies, bean4.Policy{Type: "g", Sub: bean4.Subject(emailId), Obj: bean4.Object(item)})

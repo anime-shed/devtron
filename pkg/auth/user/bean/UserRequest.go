@@ -29,20 +29,22 @@ type UserRole struct {
 }
 
 type UserInfo struct {
-	Id            int32           `json:"id" validate:"number,not-system-admin-userid"`
-	EmailId       string          `json:"email_id" validate:"required,not-system-admin-user"` // TODO : have to migrate json key to emailId and also handle backward compatibility
-	Roles         []string        `json:"roles,omitempty"`
-	AccessToken   string          `json:"access_token,omitempty"`
-	RoleFilters   []RoleFilter    `json:"roleFilters"`
-	Groups        []string        `json:"groups"`         // this will be deprecated in future do not use
-	UserRoleGroup []UserRoleGroup `json:"userRoleGroups"` // role group with metadata
-	SuperAdmin    bool            `json:"superAdmin,notnull"`
-	LastLoginTime time.Time       `json:"lastLoginTime"`
-	UserType      string          `json:"-"`
-	LastUsedAt    time.Time       `json:"-"`
-	LastUsedByIp  string          `json:"-"`
-	Exist         bool            `json:"-"`
-	UserId        int32           `json:"-"` // created or modified user id
+	Id                    int32           `json:"id" validate:"number,not-system-admin-userid"`
+	EmailId               string          `json:"email_id" validate:"required,not-system-admin-user"` // TODO : have to migrate json key to emailId and also handle backward compatibility
+	Roles                 []string        `json:"roles,omitempty"`
+	AccessToken           string          `json:"access_token,omitempty"`
+	RoleFilters           []RoleFilter    `json:"roleFilters"`
+	Groups                []string        `json:"groups"`         // this will be deprecated in future do not use
+	UserRoleGroup         []UserRoleGroup `json:"userRoleGroups"` // role group with metadata
+	SuperAdmin            bool            `json:"superAdmin,notnull"`
+	SuperReadOnly         bool            `json:"superReadOnly"`
+	DirectPermissionCount int             `json:"directPermissionCount,omitempty"`
+	LastLoginTime         time.Time       `json:"lastLoginTime"`
+	UserType              string          `json:"-"`
+	LastUsedAt            time.Time       `json:"-"`
+	LastUsedByIp          string          `json:"-"`
+	Exist                 bool            `json:"-"`
+	UserId                int32           `json:"-"` // created or modified user id
 }
 
 func (ui *UserInfo) SetEntityAudit(auditLog sql.AuditLog) *UserInfo {
@@ -128,16 +130,27 @@ const (
 type PolicyType int
 
 const (
-	POLICY_DIRECT       PolicyType = 1
-	POLICY_GROUP        PolicyType = 1
-	SUPERADMIN                     = "role:super-admin___"
-	USER_TYPE_API_TOKEN            = "apiToken"
-	ACTION_SUPERADMIN              = "super-admin"
+	POLICY_DIRECT          PolicyType = 1
+	POLICY_GROUP           PolicyType = 1
+	SUPERADMIN                        = "role:super-admin___"
+	SUPERREADONLY                     = "role:super-read-only___"
+	USER_TYPE_API_TOKEN               = "apiToken"
+	ACTION_SUPERADMIN                 = "super-admin"
+	ACTION_SUPER_READ_ONLY            = "super-read-only"
 )
 
+type UserListingSummary struct {
+	TotalUsers         int `json:"totalUsers"`
+	SuperAdminCount    int `json:"superAdminCount"`
+	SuperReadOnlyCount int `json:"superReadOnlyCount"`
+	Active30dCount     int `json:"active30dCount"`
+	NeverLoggedInCount int `json:"neverLoggedInCount"`
+}
+
 type UserListingResponse struct {
-	Users      []UserInfo `json:"users"`
-	TotalCount int        `json:"totalCount"`
+	Users      []UserInfo          `json:"users"`
+	TotalCount int                 `json:"totalCount"`
+	Summary    *UserListingSummary `json:"summary,omitempty"`
 }
 
 type RoleGroupListingResponse struct {
@@ -151,13 +164,38 @@ type RestrictedGroup struct {
 }
 
 type ListingRequest struct {
-	SearchKey  string    `json:"searchKey"`
-	SortOrder  SortOrder `json:"sortOrder"`
-	SortBy     SortBy    `json:"sortBy"`
-	Offset     int       `json:"offset"`
-	Size       int       `json:"size"`
-	ShowAll    bool      `json:"showAll"`
-	CountCheck bool      `json:"-"`
+	SearchKey         string    `json:"searchKey" schema:"searchKey"`
+	SortOrder         SortOrder `json:"sortOrder" schema:"sortOrder"`
+	SortBy            SortBy    `json:"sortBy" schema:"sortBy"`
+	Offset            int       `json:"offset" schema:"offset"`
+	Size              int       `json:"size" schema:"size"`
+	ShowAll           bool      `json:"showAll" schema:"showAll"`
+	RoleTypes         []string  `json:"roleType,omitempty" schema:"roleType"`
+	GroupIds          []int32   `json:"groupId,omitempty" schema:"groupId"`
+	Activity          string    `json:"activity,omitempty" schema:"activity"`
+	GroupFilterEmails []string  `json:"-" schema:"-"`
+	HasGroupFilter    bool      `json:"-" schema:"-"`
+	GroupedUserEmails []string  `json:"-" schema:"-"`
+	CountCheck        bool      `json:"-" schema:"-"`
+}
+
+type BulkUserGroupUpdateRequest struct {
+	Action         string          `json:"action" validate:"required,oneof=add remove"`
+	GroupIds       []int32         `json:"groupIds" validate:"required,min=1"`
+	UserIds        []int32         `json:"userIds"`
+	ListingRequest *ListingRequest `json:"listingRequest,omitempty"`
+	SelectAll      bool            `json:"selectAll,omitempty"`
+	LoggedInUserId int32           `json:"-"`
+}
+
+type BulkUserGroupSkippedItem struct {
+	EmailId string `json:"emailId"`
+	Reason  string `json:"reason"`
+}
+
+type BulkUserGroupUpdateResponse struct {
+	UpdatedCount int                        `json:"updatedCount"`
+	Skipped      []BulkUserGroupSkippedItem `json:"skipped"`
 }
 
 type BulkDeleteRequest struct {

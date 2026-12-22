@@ -16,7 +16,11 @@
 
 package casbin
 
+import "github.com/devtron-labs/devtron/pkg/auth/authorisation/casbin/bean"
+
 const (
+	RoleSuperReadOnly = "role:super-read-only___"
+
 	ResourceCluster           = "cluster"
 	ResourceGlobalEnvironment = "global-environment"
 	ResourceEnvironment       = "environment"
@@ -51,14 +55,14 @@ const (
 	ResourceArgoApp = "argo-app"
 	ResourceFluxApp = "flux-app"
 
-	ActionGet       = "get"
-	ActionCreate    = "create"
-	ActionUpdate    = "update"
-	ActionDelete    = "delete"
-	ActionSync      = "sync"
-	ActionTrigger   = "trigger"
-	ActionNotify    = "notify"
-	ActionExec      = "exec"
+	ActionGet     = "get"
+	ActionCreate  = "create"
+	ActionUpdate  = "update"
+	ActionDelete  = "delete"
+	ActionSync    = "sync"
+	ActionTrigger = "trigger"
+	ActionNotify  = "notify"
+	ActionExec    = "exec"
 	// ActionCreateApp and ActionDeleteApp gate the application-entity lifecycle (create/delete an app),
 	// decoupled from ActionCreate/ActionDelete which also gate pipeline/workflow/config operations.
 	// admin/manager/super-admin keep app lifecycle via their wildcard (`*`) action policies.
@@ -78,3 +82,30 @@ const (
 	ClusterObjectRegex           = "%s/%s/%s" // {groupName}/{kindName}/{objectName}
 	ClusterEmptyGroupPlaceholder = "k8sempty"
 )
+
+// SuperReadOnlyPolicies returns the explicit get-only Casbin policies for role:super-read-only___.
+// It intentionally omits ResourceGlobal, ResourceCluster, ResourceTerminal, and all mutating actions
+// so Super Read Only users never satisfy super-admin proxy checks, cannot open pod terminals, and
+// see Kubernetes Secret values masked by GetResource.
+func SuperReadOnlyPolicies() []bean.Policy {
+	sub := bean.Subject(RoleSuperReadOnly)
+	return []bean.Policy{
+		{Type: "p", Sub: sub, Res: "*/*", Act: ActionGet, Obj: "*/*/*"},
+		{Type: "p", Sub: sub, Res: ResourceHelmApp, Act: ActionGet, Obj: "*"},
+		{Type: "p", Sub: sub, Res: ResourceArgoApp, Act: ActionGet, Obj: "*"},
+		{Type: "p", Sub: sub, Res: ResourceFluxApp, Act: ActionGet, Obj: "*"},
+		{Type: "p", Sub: sub, Res: ResourceGlobalEnvironment, Act: ActionGet, Obj: "*"},
+		{Type: "p", Sub: sub, Res: ResourceTeam, Act: ActionGet, Obj: "*"},
+	}
+}
+
+// HasAllClusterReadAccess returns true for both Super Admin and Super Read Only users.
+// Use this ONLY on read-only cluster/namespace/GVK/resource-list discovery gates — never on
+// mutating, terminal, or global-configuration endpoints.
+func HasAllClusterReadAccess(enforcer Enforcer, token string) bool {
+	if enforcer == nil {
+		return false
+	}
+	return enforcer.Enforce(token, ResourceGlobal, ActionGet, "*") ||
+		enforcer.Enforce(token, "*/*", ActionGet, "*/*/*")
+}

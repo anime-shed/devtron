@@ -59,6 +59,8 @@ type UserAuthRepository interface {
 	DeleteUserRoleByRoleIds(roleIds []int, tx *pg.Tx) error
 	CreateDefaultPoliciesForAllTypes(team, entityName, env, entity, cluster, namespace, group, kind, resource, actionType, accessType string, UserId int32) (bool, error, []bean3.Policy)
 	CreateRoleForSuperAdminIfNotExists(tx *pg.Tx, UserId int32) (bool, error)
+	CreateRoleForSuperReadOnlyIfNotExists(tx *pg.Tx, userId int32) (bool, error)
+	GetUserRoleSummariesByUserIds(userIds []int32) (map[int32]*UserRoleSummary, error)
 	SyncOrchestratorToCasbin(team string, entityName string, env string, tx *pg.Tx) (bool, error)
 	UpdateTriggerPolicyForTerminalAccess() error
 	GetRolesForEnvironment(envName, envIdentifier string) ([]*RoleModel, error)
@@ -561,6 +563,79 @@ func (impl UserAuthRepositoryImpl) CreateRoleForSuperAdminIfNotExists(tx *pg.Tx,
 		return false, err
 	}
 	return true, nil
+}
+
+type UserRoleSummary struct {
+	UserId          int32
+	SuperAdmin      bool
+	SuperReadOnly   bool
+	DirectRoleCount int
+}
+
+func (impl UserAuthRepositoryImpl) CreateRoleForSuperReadOnlyIfNotExists(tx *pg.Tx, userId int32) (bool, error) {
+	roleModel, err := impl.GetRoleByFilterForAllTypes(adapter.BuildSuperReadOnlyRoleFieldsDto())
+	if err != nil && err != pg.ErrNoRows {
+		return false, err
+	}
+	if roleModel.Id == 0 || err == pg.ErrNoRows {
+		newRole := &RoleModel{
+			Role:   bean2.SUPERREADONLY,
+			Action: bean2.SUPER_READ_ONLY,
+			AuditLog: sql.AuditLog{
+				CreatedBy: userId,
+				CreatedOn: time.Now(),
+				UpdatedBy: userId,
+				UpdatedOn: time.Now(),
+			},
+		}
+		if tx != nil {
+			_, err = impl.CreateRoleWithTxn(newRole, tx)
+		} else {
+			_, err = impl.CreateRole(newRole)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (impl UserAuthRepositoryImpl) GetUserRoleSummariesByUserIds(userIds []int32) (map[int32]*UserRoleSummary, error) {
+	result := make(map[int32]*UserRoleSummary, len(userIds))
+	if len(userIds) == 0 {
+		return result, nil
+	}
+	type row struct {
+		UserId          int32 `sql:"user_id"`
+		SuperAdmin      bool  `sql:"super_admin"`
+		SuperReadOnly   bool  `sql:"super_read_only"`
+		DirectRoleCount int   `sql:"direct_role_count"`
+	}
+	var rows []row
+	query := `
+		SELECT
+			ur.user_id,
+			BOOL_OR(r.role = ?) AS super_admin,
+			BOOL_OR(r.role = ?) AS super_read_only,
+			COUNT(*) FILTER (WHERE r.role NOT IN (?, ?)) AS direct_role_count
+		FROM user_roles ur
+		INNER JOIN roles r ON r.id = ur.role_id
+		WHERE ur.user_id IN (?)
+		GROUP BY ur.user_id`
+	_, err := impl.dbConnection.Query(&rows, query, bean2.SUPERADMIN, bean2.SUPERREADONLY, bean2.SUPERADMIN, bean2.SUPERREADONLY, pg.In(userIds))
+	if err != nil {
+		impl.Logger.Errorw("error in GetUserRoleSummariesByUserIds", "err", err)
+		return nil, err
+	}
+	for _, r := range rows {
+		result[r.UserId] = &UserRoleSummary{
+			UserId:          r.UserId,
+			SuperAdmin:      r.SuperAdmin,
+			SuperReadOnly:   r.SuperReadOnly,
+			DirectRoleCount: r.DirectRoleCount,
+		}
+	}
+	return result, nil
 }
 
 func (impl UserAuthRepositoryImpl) createRole(roleData *bean2.RoleData, UserId int32) (bool, error) {

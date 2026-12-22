@@ -952,11 +952,8 @@ func (handler *K8sApplicationRestHandlerImpl) GetAllApiResources(w http.Response
 		return
 	}
 
-	isSuperAdmin := false
 	token := r.Header.Get("token")
-	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); ok {
-		isSuperAdmin = true
-	}
+	isSuperAdmin := casbin.HasAllClusterReadAccess(handler.enforcer, token)
 
 	// get data from service
 	response, err := handler.k8sApplicationService.GetAllApiResources(r.Context(), clusterId, isSuperAdmin, userId, token)
@@ -985,10 +982,7 @@ func (handler *K8sApplicationRestHandlerImpl) GetResourceList(w http.ResponseWri
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
 		return
 	}
-	isSuperAdmin := false
-	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); ok {
-		isSuperAdmin = true
-	}
+	isSuperAdmin := casbin.HasAllClusterReadAccess(handler.enforcer, token)
 	clusterRbacFunc := handler.verifyRbacForCluster
 	if isSuperAdmin {
 		clusterRbacFunc = func(token, clusterName string, request bean3.ResourceRequestBean, casbinAction string) bool {

@@ -421,7 +421,7 @@ func (impl RoleGroupServiceImpl) checkIfRoleGroupSuperAdmin(casbinName string) (
 	}
 	isSuperAdmin := false
 	for _, roleModel := range rolesModels {
-		if roleModel.Action == bean2.SUPER_ADMIN {
+		if roleModel.Action == bean2.SUPER_ADMIN || roleModel.Action == bean2.SUPER_READ_ONLY {
 			isSuperAdmin = true
 			break
 		}
@@ -603,7 +603,7 @@ func (impl RoleGroupServiceImpl) getRoleGroupMetadata(roleGroup *repository.Role
 		return nil, false, err
 	}
 	var roleFilters []bean2.RoleFilter
-	isSuperAdmin := helper2.CheckIfSuperAdminFromRoles(roles)
+	isSuperAdmin := helper2.CheckIfSuperAdminFromRoles(roles) || helper2.CheckIfSuperReadOnlyFromRoles(roles)
 	// merging considering base as env  first
 	roleFilters = impl.userCommonService.BuildRoleFiltersAfterMerging(ConvertRolesToEntityProcessors(roles), bean2.EnvironmentBasedKey)
 	// merging role filters based on application now, first took env as base merged, now application as base , merged

@@ -90,6 +90,9 @@ func (impl *ClusterRbacServiceImpl) CheckAuthorisationForNode(token string, clus
 }
 
 func (impl *ClusterRbacServiceImpl) CheckAuthorization(clusterName string, clusterId int, token string, userId int32, rbacForClusterMappingsAlso bool) (authenticated bool, err error) {
+	if casbin.HasAllClusterReadAccess(impl.enforcer, token) {
+		return true, nil
+	}
 	if rbacForClusterMappingsAlso {
 		allowedClusterMap, err := impl.FetchAllowedClusterMap(userId, token)
 

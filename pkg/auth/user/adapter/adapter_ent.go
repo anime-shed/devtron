@@ -33,6 +33,12 @@ func BuildSuperAdminRoleFieldsDto() *bean3.RoleModelFieldsDto {
 	}
 }
 
+func BuildSuperReadOnlyRoleFieldsDto() *bean3.RoleModelFieldsDto {
+	return &bean3.RoleModelFieldsDto{
+		Action: bean2.SUPER_READ_ONLY,
+	}
+}
+
 func BuildOtherRoleFieldsDto(entity, team, entityName, environment, actionType, accessType string, OldValues bool, subAction string, approver bool) *bean3.RoleModelFieldsDto {
 	return &bean3.RoleModelFieldsDto{
 		Entity:     entity,

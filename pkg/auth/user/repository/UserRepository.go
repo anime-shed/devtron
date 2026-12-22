@@ -48,6 +48,7 @@ type UserRepository interface {
 	FetchActiveOrDeletedUserByEmail(email string) (*UserModel, error)
 	UpdateRoleIdForUserRolesMappings(roleId int, newRoleId int) (*UserRoleModel, error)
 	GetCountExecutingQuery(query string, queryParams []interface{}) (int, error)
+	GetUserListingSummary() (*userBean.UserListingSummary, error)
 	CheckIfTokenExistsByTokenNameAndVersion(tokenName string, tokenVersion int) (bool, error)
 }
 
@@ -265,6 +266,48 @@ func (impl UserRepositoryImpl) GetCountExecutingQuery(query string, queryParams 
 		return totalCount, err
 	}
 	return totalCount, err
+}
+
+func (impl UserRepositoryImpl) GetUserListingSummary() (*userBean.UserListingSummary, error) {
+	var row struct {
+		TotalUsers         int `sql:"total_users"`
+		SuperAdminCount    int `sql:"super_admin_count"`
+		SuperReadOnlyCount int `sql:"super_read_only_count"`
+		Active30dCount     int `sql:"active_30d_count"`
+		NeverLoggedInCount int `sql:"never_logged_in_count"`
+	}
+	query := `
+		SELECT
+			COUNT(*) AS total_users,
+			COUNT(*) FILTER (WHERE EXISTS (
+				SELECT 1 FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id
+				WHERE ur.user_id = u.id AND r.role = ?
+			)) AS super_admin_count,
+			COUNT(*) FILTER (WHERE EXISTS (
+				SELECT 1 FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id
+				WHERE ur.user_id = u.id AND r.role = ?
+			)) AS super_read_only_count,
+			COUNT(*) FILTER (WHERE au.updated_on IS NOT NULL AND au.updated_on >= NOW() - INTERVAL '30 days') AS active_30d_count,
+			COUNT(*) FILTER (WHERE au.updated_on IS NULL) AS never_logged_in_count
+		FROM users u
+		LEFT JOIN LATERAL (
+			SELECT ua.updated_on FROM user_audit ua
+			WHERE ua.user_id = u.id
+			ORDER BY ua.updated_on DESC LIMIT 1
+		) au ON TRUE
+		WHERE u.active = TRUE AND (u.user_type IS NULL OR u.user_type != ?)`
+	_, err := impl.dbConnection.QueryOne(&row, query, userBean.SUPERADMIN, userBean.SUPERREADONLY, userBean.USER_TYPE_API_TOKEN)
+	if err != nil {
+		impl.Logger.Errorw("error in GetUserListingSummary", "err", err)
+		return nil, err
+	}
+	return &userBean.UserListingSummary{
+		TotalUsers:         row.TotalUsers,
+		SuperAdminCount:    row.SuperAdminCount,
+		SuperReadOnlyCount: row.SuperReadOnlyCount,
+		Active30dCount:     row.Active30dCount,
+		NeverLoggedInCount: row.NeverLoggedInCount,
+	}, nil
 }
 
 // below method does operation on api_token table,

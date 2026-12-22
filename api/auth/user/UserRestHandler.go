@@ -19,6 +19,7 @@ package user
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,6 +59,7 @@ type UserRestHandler interface {
 	DeleteUser(w http.ResponseWriter, r *http.Request)
 	GetAllDetailedUsers(w http.ResponseWriter, r *http.Request)
 	BulkDeleteUsers(w http.ResponseWriter, r *http.Request)
+	BulkUpdateUserRoleGroups(w http.ResponseWriter, r *http.Request)
 	FetchRoleGroupById(w http.ResponseWriter, r *http.Request)
 	CreateRoleGroup(w http.ResponseWriter, r *http.Request)
 	UpdateRoleGroup(w http.ResponseWriter, r *http.Request)
@@ -141,7 +143,7 @@ func (handler UserRestHandlerImpl) CreateUser(w http.ResponseWriter, r *http.Req
 
 	// RBAC enforcer applying
 	token := r.Header.Get("token")
-	isAuthorised, err := handler.checkRBACForUserCreate(token, userInfo.SuperAdmin, userInfo.RoleFilters, userInfo.UserRoleGroup)
+	isAuthorised, err := handler.checkRBACForUserCreate(token, userInfo.SuperAdmin || userInfo.SuperReadOnly, userInfo.RoleFilters, userInfo.UserRoleGroup)
 	if err != nil {
 		common.WriteJsonResp(w, err, "", http.StatusInternalServerError)
 		return
@@ -273,6 +275,10 @@ func (handler UserRestHandlerImpl) GetAllV2(w http.ResponseWriter, r *http.Reque
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
 		return
 	}
+	if err = validateUserListingFilters(req); err != nil {
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
 	res, err := handler.userService.GetAllWithFilters(req)
 	if err != nil {
 		handler.logger.Errorw("service err, GetAll", "err", err)
@@ -281,6 +287,71 @@ func (handler UserRestHandlerImpl) GetAllV2(w http.ResponseWriter, r *http.Reque
 	}
 
 	common.WriteJsonResp(w, err, res, http.StatusOK)
+}
+
+func validateUserListingFilters(req *bean2.ListingRequest) error {
+	validRoleTypes := map[string]bool{
+		"super_admin":     true,
+		"super_read_only": true,
+		"group_only":      true,
+		"direct":          true,
+		"none":            true,
+	}
+	for _, rt := range req.RoleTypes {
+		if !validRoleTypes[strings.ToLower(strings.TrimSpace(rt))] {
+			return fmt.Errorf("invalid roleType filter: %s", rt)
+		}
+	}
+	if req.Activity != "" {
+		validActivities := map[string]bool{
+			"active_7d":  true,
+			"active_30d": true,
+			"stale_30d":  true,
+			"never":      true,
+		}
+		if !validActivities[strings.ToLower(strings.TrimSpace(req.Activity))] {
+			return fmt.Errorf("invalid activity filter: %s", req.Activity)
+		}
+	}
+	return nil
+}
+
+func (handler UserRestHandlerImpl) BulkUpdateUserRoleGroups(w http.ResponseWriter, r *http.Request) {
+	userId, err := handler.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+	token := r.Header.Get("token")
+	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionUpdate, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return
+	}
+	var req bean2.BulkUserGroupUpdateRequest
+	if err = json.NewDecoder(r.Body).Decode(&req); err != nil {
+		handler.logger.Errorw("request err, BulkUpdateUserRoleGroups", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+	if err = handler.validator.Struct(req); err != nil {
+		handler.logger.Errorw("validation err, BulkUpdateUserRoleGroups", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+	if req.ListingRequest != nil {
+		if err = validateUserListingFilters(req.ListingRequest); err != nil {
+			common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+			return
+		}
+	}
+	req.LoggedInUserId = userId
+	res, err := handler.userService.BulkUpdateUserRoleGroups(&req)
+	if err != nil {
+		handler.logger.Errorw("service err, BulkUpdateUserRoleGroups", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return
+	}
+	common.WriteJsonResp(w, nil, res, http.StatusOK)
 }
 
 func (handler UserRestHandlerImpl) GetAll(w http.ResponseWriter, r *http.Request) {
@@ -425,6 +496,12 @@ func (handler UserRestHandlerImpl) BulkDeleteUsers(w http.ResponseWriter, r *htt
 		handler.logger.Errorw("validation err, BulkDeleteUsers", "payload", request, "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
 		return
+	}
+	if request.ListingRequest != nil {
+		if err = validateUserListingFilters(request.ListingRequest); err != nil {
+			common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+			return
+		}
 	}
 	// service call
 	res, err := handler.userService.BulkDeleteUsers(request)

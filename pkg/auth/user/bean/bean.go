@@ -46,6 +46,7 @@ const (
 	VIEW_HELM_TYPE                     RoleType = "view"
 	ENTITY_CLUSTER_EDIT_TYPE           RoleType = "clusterEdit"
 	SUPER_ADMIN                                 = "super-admin"
+	SUPER_READ_ONLY                             = "super-read-only"
 	GLOBAL_ENTITY                               = "globalEntity"
 	EMPTY_ROLEFILTER_ENTRY_PLACEHOLDER          = "NONE"
 	RoleNotFoundStatusPrefix                    = "role not fount for any given filter: "

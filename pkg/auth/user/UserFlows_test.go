@@ -44,7 +44,10 @@ func BenchmarkCreateDefaultPoliciesForAllTypesV2(b *testing.B) {
 	defaultRbacPolicyRepo := repository.NewRbacPolicyDataRepositoryImpl(logger, dbConnection)
 	defaultRbacRoleRepo := repository.NewRbacRoleDataRepositoryImpl(logger, dbConnection)
 	defaultRbacCacheFactory := repository.NewRbacDataCacheFactoryImpl(logger, defaultRbacPolicyRepo, defaultRbacRoleRepo)
-	userCommonService := NewUserCommonServiceImpl(userAuthRepository, logger, userRepo, nil, nil, defaultRbacCacheFactory)
+	userCommonService, err := NewUserCommonServiceImpl(userAuthRepository, logger, userRepo, nil, nil, defaultRbacCacheFactory)
+	if err != nil {
+		log.Fatal("error in creating user common service")
+	}
 	teams := make(map[int]string, it)
 	apps := make(map[int]string, it)
 	envs := make(map[int]string, it)

@@ -78,6 +78,7 @@ type UserService interface {
 	GetByIds(ids []int32) ([]userBean.UserInfo, error)
 	DeleteUser(userInfo *userBean.UserInfo) (bool, error)
 	BulkDeleteUsers(request *userBean.BulkDeleteRequest) (bool, error)
+	BulkUpdateUserRoleGroups(request *userBean.BulkUserGroupUpdateRequest) (*userBean.BulkUserGroupUpdateResponse, error)
 	CheckUserRoles(id int32, token string) ([]string, error)
 	UpdateUserGroupMappingIfActiveUser(emailId string, groups []string) error
 	GetEmailAndGroupClaimsFromToken(token string) (string, []string, error)
@@ -316,6 +317,9 @@ func (impl *UserServiceImpl) saveUser(userInfo *userBean.UserInfo, emailId strin
 }
 
 func (impl *UserServiceImpl) CreateUser(userInfo *userBean.UserInfo, token string, managerAuth func(resource, token string, object string) bool) ([]*userBean.UserInfo, error) {
+	if userInfo.SuperAdmin && userInfo.SuperReadOnly {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "user cannot be both super admin and super read-only"}
+	}
 	var pass []string
 	var userResponse []*userBean.UserInfo
 	emailIds := strings.Split(userInfo.EmailId, ",")
@@ -363,6 +367,12 @@ func (impl *UserServiceImpl) updateUserIfExists(userInfo *userBean.UserInfo, dbU
 		updateUserInfo = &userBean.UserInfo{Id: dbUser.Id}
 		userInfo.Id = dbUser.Id
 		updateUserInfo.SuperAdmin = userInfo.SuperAdmin
+		updateUserInfo.SuperReadOnly = userInfo.SuperReadOnly
+	} else if userInfo.SuperAdmin {
+		updateUserInfo.SuperAdmin = true
+		updateUserInfo.SuperReadOnly = false
+	} else if userInfo.SuperReadOnly && !updateUserInfo.SuperAdmin {
+		updateUserInfo.SuperReadOnly = true
 	}
 	updateUserInfo.RoleFilters = impl.mergeRoleFilter(updateUserInfo.RoleFilters, userInfo.RoleFilters)
 	updateUserInfo.Groups = impl.mergeGroups(updateUserInfo.Groups, userInfo.Groups)
@@ -431,6 +441,9 @@ func (impl *UserServiceImpl) createUserIfNotExists(userInfo *userBean.UserInfo, 
 		capacity, _ := impl.userCommonService.GetCapacityForRoleFilter(userInfo.RoleFilters)
 		//var policies []casbin2.Policy
 		var policies = make([]bean4.Policy, 0, capacity)
+		if userInfo.SuperAdmin && userInfo.SuperReadOnly {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "user cannot be both super admin and super read-only"}
+		}
 		if userInfo.SuperAdmin {
 			policiesToBeAdded, err := impl.CreateAndAddPoliciesForSuperAdmin(tx, userInfo.UserId, model.EmailId, model.Id)
 			if err != nil {
@@ -438,7 +451,14 @@ func (impl *UserServiceImpl) createUserIfNotExists(userInfo *userBean.UserInfo, 
 				return nil, err
 			}
 			policies = append(policies, policiesToBeAdded...)
-		} else if userInfo.SuperAdmin == false {
+		} else if userInfo.SuperReadOnly {
+			policiesToBeAdded, err := impl.CreateAndAddPoliciesForSuperReadOnly(tx, userInfo.UserId, model.EmailId, model.Id)
+			if err != nil {
+				impl.logger.Errorw("error in createUserIfNotExists", "userId", userInfo.UserId, "err", err)
+				return nil, err
+			}
+			policies = append(policies, policiesToBeAdded...)
+		} else {
 			policiesToBeAdded, err := impl.CreateAndAddPoliciesForNonSuperAdmin(tx, userInfo, emailId, model)
 			if err != nil {
 				impl.logger.Errorw("error encountered in createUserIfNotExists", "err", err)
@@ -608,6 +628,58 @@ func (impl *UserServiceImpl) CreateAndAddPoliciesForSuperAdmin(tx *pg.Tx, userLo
 	return policies, nil
 }
 
+// CreateAndAddPoliciesForSuperReadOnly ensures role:super-read-only___ exists in both Postgres and Casbin,
+// maps the user to it in user_roles, and returns the Casbin grouping policy to add.
+func (impl *UserServiceImpl) CreateAndAddPoliciesForSuperReadOnly(tx *pg.Tx, userLoggedInId int32, emailId string, userModelId int32) ([]bean4.Policy, error) {
+	policies := make([]bean4.Policy, 0)
+	casbin2.EnsureSuperReadOnlyPolicies()
+	flag, err := impl.userAuthRepository.CreateRoleForSuperReadOnlyIfNotExists(tx, userLoggedInId)
+	if err != nil || !flag {
+		return nil, err
+	}
+	roleModel, err := impl.userAuthRepository.GetRoleByFilterForAllTypes(adapter.BuildSuperReadOnlyRoleFieldsDto())
+	if err != nil {
+		return nil, err
+	}
+	if roleModel.Id > 0 {
+		userRoleModel := &repository.UserRoleModel{UserId: userModelId, RoleId: roleModel.Id, AuditLog: sql.NewDefaultAuditLog(userLoggedInId)}
+		_, err = impl.userAuthRepository.CreateUserRoleMapping(userRoleModel, tx)
+		if err != nil {
+			return nil, err
+		}
+		policies = append(policies, bean4.Policy{Type: "g", Sub: bean4.Subject(emailId), Obj: bean4.Object(roleModel.Role)})
+	}
+	return policies, nil
+}
+
+// clearExistingRolesForSuperRoleTransition removes prior user_roles rows and returns Casbin g-policies to remove
+// when transitioning a user into SuperAdmin or SuperReadOnly so no stale roles or groups remain attached.
+func (impl *UserServiceImpl) clearExistingRolesForSuperRoleTransition(tx *pg.Tx, model *repository.UserModel, targetRole string) ([]bean4.Policy, error) {
+	var eliminated []bean4.Policy
+	existingMappings, err := impl.userAuthRepository.GetUserRoleMappingByUserId(model.Id)
+	if err != nil {
+		return nil, err
+	}
+	var idsToDelete []int
+	for _, mapping := range existingMappings {
+		idsToDelete = append(idsToDelete, mapping.Id)
+	}
+	if len(idsToDelete) > 0 {
+		if err = impl.userAuthRepository.DeleteUserRoleMappingByIds(idsToDelete, tx); err != nil {
+			return nil, err
+		}
+	}
+	existingCasbinRoles, err := casbin2.GetRolesForUser(model.EmailId)
+	if err == nil {
+		for _, r := range existingCasbinRoles {
+			if r != targetRole {
+				eliminated = append(eliminated, bean4.Policy{Type: "g", Sub: bean4.Subject(model.EmailId), Obj: bean4.Object(r)})
+			}
+		}
+	}
+	return eliminated, nil
+}
+
 func (impl *UserServiceImpl) getGroupIdRoleGroupMap(userRoleGroups []userBean.UserRoleGroup) (map[int32]*repository.RoleGroup, error) {
 	groupIdRoleGroupMap := make(map[int32]*repository.RoleGroup)
 	if len(userRoleGroups) > 0 {
@@ -744,11 +816,11 @@ func (impl *UserServiceImpl) mergeGroups(oldGroups []string, newGroups []string)
 	keysMap := make(map[string]bool)
 	for _, group := range oldGroups {
 		groups = append(groups, group)
-		key := fmt.Sprintf(group)
+		key := group
 		keysMap[key] = true
 	}
 	for _, group := range newGroups {
-		key := fmt.Sprintf(group)
+		key := group
 		if _, ok := keysMap[key]; !ok {
 			groups = append(groups, group)
 		}
@@ -839,8 +911,30 @@ func (impl *UserServiceImpl) UpdateUser(userInfo *userBean.UserInfo, token strin
 	casbin2.LoadPolicy()
 	var eliminatedRoles, eliminatedGroupRoles []*repository.RoleModel
 	mapOfExistingUserRoleGroupAndTwc := make(map[string]bool)
+	if userInfo.SuperAdmin && userInfo.SuperReadOnly {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "user cannot be both super admin and super read-only"}
+	}
 	if userInfo.SuperAdmin {
+		stalePolicies, err := impl.clearExistingRolesForSuperRoleTransition(tx, model, userBean.SUPERADMIN)
+		if err != nil {
+			impl.logger.Errorw("error clearing prior roles in UpdateUser", "userId", userInfo.UserId, "err", err)
+			return nil, err
+		}
+		eliminatedPolicies = append(eliminatedPolicies, stalePolicies...)
 		policiesToBeAdded, err := impl.CreateAndAddPoliciesForSuperAdmin(tx, userInfo.UserId, model.EmailId, model.Id)
+		if err != nil {
+			impl.logger.Errorw("error in UpdateUser", "userId", userInfo.UserId, "err", err)
+			return nil, err
+		}
+		addedPolicies = append(addedPolicies, policiesToBeAdded...)
+	} else if userInfo.SuperReadOnly {
+		stalePolicies, err := impl.clearExistingRolesForSuperRoleTransition(tx, model, userBean.SUPERREADONLY)
+		if err != nil {
+			impl.logger.Errorw("error clearing prior roles in UpdateUser", "userId", userInfo.UserId, "err", err)
+			return nil, err
+		}
+		eliminatedPolicies = append(eliminatedPolicies, stalePolicies...)
+		policiesToBeAdded, err := impl.CreateAndAddPoliciesForSuperReadOnly(tx, userInfo.UserId, model.EmailId, model.Id)
 		if err != nil {
 			impl.logger.Errorw("error in UpdateUser", "userId", userInfo.UserId, "err", err)
 			return nil, err
@@ -926,7 +1020,7 @@ func (impl *UserServiceImpl) GetByIdWithoutGroupClaims(id int32) (*userBean.User
 		return nil, err
 	}
 
-	isSuperAdmin, roleFilters, filterGroups, userRoleGroups := impl.getUserMetadata(model)
+	isSuperAdmin, isSuperReadOnly, roleFilters, filterGroups, userRoleGroups := impl.getUserMetadata(model)
 	for index, roleFilter := range roleFilters {
 		if roleFilter.Entity == "" {
 			roleFilters[index].Entity = userBean.ENTITY_APPS
@@ -941,19 +1035,21 @@ func (impl *UserServiceImpl) GetByIdWithoutGroupClaims(id int32) (*userBean.User
 		RoleFilters:   roleFilters,
 		Groups:        filterGroups,
 		SuperAdmin:    isSuperAdmin,
+		SuperReadOnly: isSuperReadOnly,
 		UserRoleGroup: userRoleGroups,
 	}
 
 	return response, nil
 }
 
-func (impl *UserServiceImpl) getUserMetadata(model *repository.UserModel) (bool, []userBean.RoleFilter, []string, []userBean.UserRoleGroup) {
+func (impl *UserServiceImpl) getUserMetadata(model *repository.UserModel) (bool, bool, []userBean.RoleFilter, []string, []userBean.UserRoleGroup) {
 	roles, err := impl.userAuthRepository.GetRolesByUserId(model.Id)
 	if err != nil {
 		impl.logger.Debugw("No Roles Found for user", "id", model.Id)
 	}
 
 	isSuperAdmin := userHelper.CheckIfSuperAdminFromRoles(roles)
+	isSuperReadOnly := userHelper.CheckIfSuperReadOnlyFromRoles(roles)
 	var roleFilters []userBean.RoleFilter
 	// merging considering base as env  first
 	roleFilters = impl.userCommonService.BuildRoleFiltersAfterMerging(ConvertRolesToEntityProcessors(roles), userBean.EnvironmentBasedKey)
@@ -996,7 +1092,7 @@ func (impl *UserServiceImpl) getUserMetadata(model *repository.UserModel) (bool,
 	if len(userRoleGroups) == 0 {
 		userRoleGroups = make([]userBean.UserRoleGroup, 0)
 	}
-	return isSuperAdmin, roleFilters, filterGroups, userRoleGroups
+	return isSuperAdmin, isSuperReadOnly, roleFilters, filterGroups, userRoleGroups
 }
 
 // GetAll excluding API token user
@@ -1030,6 +1126,10 @@ func (impl *UserServiceImpl) GetAllWithFilters(request *userBean.ListingRequest)
 	setStatusFilterType(request)
 	// Recording time here for overall consistency
 	setCurrentTimeInUserInfo(request)
+	if err := impl.populateCasbinGroupFilters(request); err != nil {
+		impl.logger.Errorw("error populating casbin group filters in GetAllWithFilters", "err", err)
+		return nil, err
+	}
 	if request.ShowAll {
 		response, err := impl.getAllDetailedUsers(request)
 		if err != nil {
@@ -1063,9 +1163,70 @@ func (impl *UserServiceImpl) GetAllWithFilters(request *userBean.ListingRequest)
 		impl.logger.Errorw("error in GetAllWithFilters", "err", err)
 		return nil, err
 	}
+	summary, err := impl.userRepository.GetUserListingSummary()
+	if err != nil {
+		impl.logger.Warnw("failed to fetch user listing summary", "err", err)
+	} else {
+		listingResponse.Summary = summary
+	}
 
 	return listingResponse, nil
 
+}
+
+func (impl *UserServiceImpl) populateCasbinGroupFilters(request *userBean.ListingRequest) error {
+	if len(request.GroupIds) > 0 {
+		request.HasGroupFilter = true
+		casbinNames, err := impl.roleGroupRepository.GetCasbinNamesById(request.GroupIds)
+		if err != nil {
+			return err
+		}
+		emailSet := make(map[string]struct{})
+		for _, cn := range casbinNames {
+			users, err := casbin2.GetUserByRole(cn)
+			if err != nil {
+				continue
+			}
+			for _, u := range users {
+				emailSet[strings.ToLower(u)] = struct{}{}
+			}
+		}
+		emails := make([]string, 0, len(emailSet))
+		for e := range emailSet {
+			emails = append(emails, e)
+		}
+		request.GroupFilterEmails = emails
+	}
+	needsGroupedEmails := false
+	for _, rt := range request.RoleTypes {
+		lower := strings.ToLower(strings.TrimSpace(rt))
+		if lower == "group_only" || lower == "none" {
+			needsGroupedEmails = true
+			break
+		}
+	}
+	if needsGroupedEmails {
+		allGroups, err := impl.roleGroupRepository.GetAllRoleGroup()
+		if err != nil {
+			return err
+		}
+		emailSet := make(map[string]struct{})
+		for _, g := range allGroups {
+			users, err := casbin2.GetUserByRole(g.CasbinName)
+			if err != nil {
+				continue
+			}
+			for _, u := range users {
+				emailSet[strings.ToLower(u)] = struct{}{}
+			}
+		}
+		emails := make([]string, 0, len(emailSet))
+		for e := range emailSet {
+			emails = append(emails, e)
+		}
+		request.GroupedUserEmails = emails
+	}
+	return nil
 }
 
 func (impl *UserServiceImpl) getAllDetailedUsersAdapter(detailedUsers []userBean.UserInfo) *userBean.UserListingResponse {
@@ -1083,11 +1244,71 @@ func (impl *UserServiceImpl) getUserResponse(model []repository.UserModel, total
 		return nil, err
 	}
 
+	userIds := make([]int32, 0, len(model))
+	for _, m := range model {
+		userIds = append(userIds, m.Id)
+	}
+	roleSummaries, err := impl.userAuthRepository.GetUserRoleSummariesByUserIds(userIds)
+	if err != nil {
+		impl.logger.Warnw("error fetching role summaries in getUserResponse", "error", err)
+		roleSummaries = make(map[int32]*repository.UserRoleSummary)
+	}
+
+	// Collect Permission Groups for all users on this page via in-memory Casbin + 1 SQL lookup.
+	userEmailVsGroupCasbinNames := make(map[string][]string, len(model))
+	uniqueGroupCasbinNames := make(map[string]struct{})
+	for _, m := range model {
+		roles, err := casbin2.GetRolesForUser(m.EmailId)
+		if err != nil {
+			continue
+		}
+		for _, r := range roles {
+			if strings.HasPrefix(r, "group:") {
+				userEmailVsGroupCasbinNames[m.EmailId] = append(userEmailVsGroupCasbinNames[m.EmailId], r)
+				uniqueGroupCasbinNames[r] = struct{}{}
+			}
+		}
+	}
+	casbinNameVsRoleGroup := make(map[string]*repository.RoleGroup, len(uniqueGroupCasbinNames))
+	if len(uniqueGroupCasbinNames) > 0 {
+		names := make([]string, 0, len(uniqueGroupCasbinNames))
+		for n := range uniqueGroupCasbinNames {
+			names = append(names, n)
+		}
+		roleGroups, err := impl.roleGroupRepository.GetRoleGroupListByCasbinNames(names)
+		if err != nil {
+			impl.logger.Warnw("error fetching role groups by casbin names in getUserResponse", "error", err)
+		} else {
+			for _, rg := range roleGroups {
+				casbinNameVsRoleGroup[rg.CasbinName] = rg
+			}
+		}
+	}
+
 	var response []userBean.UserInfo
 	for _, m := range model {
 		lastLoginTime := adapter2.GetLastLoginTime(m)
 		userinfoRes := adapter.BuildUserInfo(m.Id, m.EmailId, userIdVsUserGroupMapDto)
 		userinfoRes.LastLoginTime = lastLoginTime
+		if summary, ok := roleSummaries[m.Id]; ok {
+			userinfoRes.SuperAdmin = summary.SuperAdmin
+			userinfoRes.SuperReadOnly = summary.SuperReadOnly
+			userinfoRes.DirectPermissionCount = summary.DirectRoleCount
+		}
+		if groupNames := userEmailVsGroupCasbinNames[m.EmailId]; len(groupNames) > 0 {
+			for _, cn := range groupNames {
+				if rg, ok := casbinNameVsRoleGroup[cn]; ok {
+					userinfoRes.UserRoleGroup = append(userinfoRes.UserRoleGroup, userBean.UserRoleGroup{
+						RoleGroup: &userBean.RoleGroup{
+							Id:          rg.Id,
+							Name:        rg.Name,
+							Description: rg.Description,
+						},
+					})
+					userinfoRes.Groups = append(userinfoRes.Groups, rg.Name)
+				}
+			}
+		}
 		response = append(response, userinfoRes)
 	}
 	if len(response) == 0 {
@@ -1110,7 +1331,7 @@ func (impl *UserServiceImpl) getAllDetailedUsers(req *userBean.ListingRequest) (
 	}
 	var response []userBean.UserInfo
 	for _, model := range models {
-		isSuperAdmin, roleFilters, filterGroups, userRoleGroups := impl.getUserMetadata(&model)
+		isSuperAdmin, isSuperReadOnly, roleFilters, filterGroups, userRoleGroups := impl.getUserMetadata(&model)
 		lastLoginTime := adapter2.GetLastLoginTime(model)
 		for index, roleFilter := range roleFilters {
 			if roleFilter.Entity == "" {
@@ -1126,6 +1347,7 @@ func (impl *UserServiceImpl) getAllDetailedUsers(req *userBean.ListingRequest) (
 			RoleFilters:   roleFilters,
 			Groups:        filterGroups,
 			SuperAdmin:    isSuperAdmin,
+			SuperReadOnly: isSuperReadOnly,
 			LastLoginTime: lastLoginTime,
 			UserRoleGroup: userRoleGroups,
 		})
@@ -1144,7 +1366,7 @@ func (impl *UserServiceImpl) GetAllDetailedUsers() ([]userBean.UserInfo, error) 
 	}
 	var response []userBean.UserInfo
 	for _, model := range models {
-		isSuperAdmin, roleFilters, filterGroups, _ := impl.getUserMetadata(&model)
+		isSuperAdmin, isSuperReadOnly, roleFilters, filterGroups, _ := impl.getUserMetadata(&model)
 		for index, roleFilter := range roleFilters {
 			if roleFilter.Entity == "" {
 				roleFilters[index].Entity = userBean.ENTITY_APPS
@@ -1154,11 +1376,12 @@ func (impl *UserServiceImpl) GetAllDetailedUsers() ([]userBean.UserInfo, error) 
 			}
 		}
 		response = append(response, userBean.UserInfo{
-			Id:          model.Id,
-			EmailId:     model.EmailId,
-			RoleFilters: roleFilters,
-			Groups:      filterGroups,
-			SuperAdmin:  isSuperAdmin,
+			Id:            model.Id,
+			EmailId:       model.EmailId,
+			RoleFilters:   roleFilters,
+			Groups:        filterGroups,
+			SuperAdmin:    isSuperAdmin,
+			SuperReadOnly: isSuperReadOnly,
 		})
 	}
 	if len(response) == 0 {
@@ -1478,20 +1701,30 @@ func (impl *UserServiceImpl) BulkDeleteUsers(request *userBean.BulkDeleteRequest
 	return true, nil
 }
 
+func hasConcreteBulkListingFilter(request *userBean.ListingRequest) bool {
+	return len(strings.TrimSpace(request.SearchKey)) > 0 || isStatusFilterApplied(request) ||
+		len(request.RoleTypes) > 0 || len(request.GroupIds) > 0 || len(strings.TrimSpace(request.Activity)) > 0
+}
+
 // getUserIdsHonoringFilters get the filtered user ids according to the request filters and returns userIds and error(not nil) if any exception is caught.
 func (impl *UserServiceImpl) getUserIdsHonoringFilters(request *userBean.ListingRequest) ([]int32, error) {
-	// a filter based bulk delete must always be scoped by at least one concrete filter; an empty/default
-	// filter must never be allowed to silently widen into "delete every user" (no filter => no filter based bulk delete).
-	if len(strings.TrimSpace(request.SearchKey)) == 0 && !isStatusFilterApplied(request) {
-		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "at least one filter criteria (searchKey or status) is required for a filter based bulk delete"}
+	// a filter based bulk operation must always be scoped by at least one concrete filter; an empty/default
+	// filter must never be allowed to silently widen into "affect every user" (no filter => no filter based bulk operation).
+	if !hasConcreteBulkListingFilter(request) {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "at least one filter criteria (searchKey, status, roleType, groupId or activity) is required for a filter based bulk operation"}
 	}
 	// applying the same normalization the listing path (GetAllWithFilters) applies before resolving the
-	// query, so that filter resolution for delete matches filter resolution for listing exactly.
+	// query, so that filter resolution for bulk operations matches filter resolution for listing exactly.
 	impl.userCommonService.SetDefaultValuesIfNotPresent(request, false)
 	setStatusFilterType(request)
-	// a filter based bulk delete must apply to every user matching the filter, not just one listing page.
+	setCurrentTimeInUserInfo(request)
+	if err := impl.populateCasbinGroupFilters(request); err != nil {
+		impl.logger.Errorw("error populating casbin group filters for bulk operation", "err", err)
+		return nil, err
+	}
+	// a filter based bulk operation must apply to every user matching the filter, not just one listing page.
 	// SetDefaultValuesIfNotPresent above sets the default listing page size (bean2.DefaultSize), which would
-	// make the query builder append "limit ? offset ?" and silently cap the delete to the first page of users.
+	// make the query builder append "limit ? offset ?" and silently cap the operation to the first page of users.
 	request.ShowAll = true
 	//query to get particular models respecting filters
 	query, queryParams := helper.GetQueryForUserListingWithFilters(request)
@@ -1647,14 +1880,166 @@ func (impl *UserServiceImpl) IsSuperAdmin(userId int, token string) (bool, error
 	if err != nil {
 		return isSuperAdmin, err
 	}
-	//if user which going to updated is super admin, action performing user also be super admin
+	//if user which going to updated is super admin or super read-only, action performing user must be super admin
 	for _, item := range userCasbinRoles {
-		if item == userBean.SUPERADMIN {
+		if item == userBean.SUPERADMIN || item == userBean.SUPERREADONLY {
 			isSuperAdmin = true
 			break
 		}
 	}
 	return isSuperAdmin, nil
+}
+
+func (impl *UserServiceImpl) BulkUpdateUserRoleGroups(request *userBean.BulkUserGroupUpdateRequest) (*userBean.BulkUserGroupUpdateResponse, error) {
+	resp := &userBean.BulkUserGroupUpdateResponse{
+		Skipped: make([]userBean.BulkUserGroupSkippedItem, 0),
+	}
+	if request.ListingRequest != nil && len(request.UserIds) > 0 {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "userIds and listingRequest cannot both be supplied"}
+	}
+	roleGroups, err := impl.roleGroupRepository.GetRoleGroupListByIds(request.GroupIds)
+	if err != nil {
+		return nil, err
+	}
+	if len(roleGroups) == 0 {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "no valid permission groups found"}
+	}
+	if len(roleGroups) != len(request.GroupIds) {
+		validGroupIds := make(map[int32]bool, len(roleGroups))
+		for _, roleGroup := range roleGroups {
+			validGroupIds[roleGroup.Id] = true
+		}
+		for _, groupId := range request.GroupIds {
+			if !validGroupIds[groupId] {
+				return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: fmt.Sprintf("permission group %d is invalid or inactive", groupId)}
+			}
+		}
+	}
+
+	var targetUsers []repository.UserModel
+	if request.ListingRequest != nil {
+		if !request.SelectAll && !hasConcreteBulkListingFilter(request.ListingRequest) {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "at least one filter criteria (searchKey, status, roleType, groupId or activity) is required for a filter based bulk operation"}
+		}
+		listingReq := *request.ListingRequest
+		impl.userCommonService.SetDefaultValuesIfNotPresent(&listingReq, false)
+		setStatusFilterType(&listingReq)
+		setCurrentTimeInUserInfo(&listingReq)
+		listingReq.ShowAll = true
+		listingReq.Size = 0
+		listingReq.Offset = 0
+		if err = impl.populateCasbinGroupFilters(&listingReq); err != nil {
+			return nil, err
+		}
+		query, queryParams := helper.GetQueryForUserListingWithFilters(&listingReq)
+		targetUsers, err = impl.userRepository.GetAllExecutingQuery(query, queryParams)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(request.UserIds) > 0 {
+		targetUsers, err = impl.userRepository.GetByIds(request.UserIds)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, &util.ApiError{Code: "400", HttpStatusCode: http.StatusBadRequest, UserMessage: "no target users specified"}
+	}
+
+	lockedUsers := make([]repository.UserModel, 0, len(targetUsers))
+	lockedUserIds := make([]int32, 0, len(targetUsers))
+	defer func() {
+		for _, lockedUserId := range lockedUserIds {
+			if unlockErr := impl.lockUnlockUserReqState(lockedUserId, false); unlockErr != nil {
+				impl.logger.Warnw("error in unlocking user after bulk group update", "userId", lockedUserId, "err", unlockErr)
+			}
+		}
+	}()
+	for _, u := range targetUsers {
+		if userHelper.IsSystemOrAdminUser(u.Id) || userHelper.IsSystemOrAdminUserByEmail(u.EmailId) {
+			resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: u.EmailId, Reason: "System/Admin user cannot be modified"})
+			continue
+		}
+		if err = impl.lockUnlockUserReqState(u.Id, true); err != nil {
+			resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: u.EmailId, Reason: "Another update is in progress for this user"})
+			continue
+		}
+		lockedUserIds = append(lockedUserIds, u.Id)
+		lockedUsers = append(lockedUsers, u)
+	}
+
+	roleSummaries, err := impl.userAuthRepository.GetUserRoleSummariesByUserIds(lockedUserIds)
+	if err != nil {
+		return nil, err
+	}
+
+	var policies []bean4.Policy
+	updatedEmails := make(map[string]struct{})
+	for _, u := range lockedUsers {
+		if s, ok := roleSummaries[u.Id]; ok {
+			if s.SuperAdmin {
+				resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: u.EmailId, Reason: "Super Admin users cannot have permission groups modified"})
+				continue
+			}
+			if s.SuperReadOnly {
+				resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: u.EmailId, Reason: "Super Read-Only users cannot have permission groups modified"})
+				continue
+			}
+		}
+		existingRoles, roleErr := casbin2.GetRolesForUser(u.EmailId)
+		if roleErr != nil {
+			resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: u.EmailId, Reason: "Failed to read existing permission groups"})
+			continue
+		}
+		existingSet := make(map[string]bool, len(existingRoles))
+		for _, r := range existingRoles {
+			existingSet[strings.ToLower(r)] = true
+		}
+		userModified := false
+		for _, rg := range roleGroups {
+			cn := strings.ToLower(rg.CasbinName)
+			if request.Action == "add" && !existingSet[cn] {
+				policies = append(policies, bean4.Policy{Type: "g", Sub: bean4.Subject(u.EmailId), Obj: bean4.Object(rg.CasbinName)})
+				userModified = true
+			} else if request.Action == "remove" && existingSet[cn] {
+				policies = append(policies, bean4.Policy{Type: "g", Sub: bean4.Subject(u.EmailId), Obj: bean4.Object(rg.CasbinName)})
+				userModified = true
+			}
+		}
+		if userModified {
+			updatedEmails[strings.ToLower(u.EmailId)] = struct{}{}
+		}
+	}
+
+	if len(policies) > 0 {
+		casbin2.LoadPolicy()
+		if request.Action == "add" {
+			casbin2.AddPolicy(policies)
+		} else {
+			casbin2.RemovePolicy(policies)
+		}
+		casbin2.LoadPolicy()
+	}
+	for email := range updatedEmails {
+		rolesAfterUpdate, roleErr := casbin2.GetRolesForUser(email)
+		roleSet := make(map[string]bool, len(rolesAfterUpdate))
+		for _, role := range rolesAfterUpdate {
+			roleSet[strings.ToLower(role)] = true
+		}
+		desiredStateAchieved := roleErr == nil
+		for _, rg := range roleGroups {
+			casbinName := strings.ToLower(rg.CasbinName)
+			if (request.Action == "add" && !roleSet[casbinName]) || (request.Action == "remove" && roleSet[casbinName]) {
+				desiredStateAchieved = false
+				break
+			}
+		}
+		if desiredStateAchieved {
+			resp.UpdatedCount++
+		} else {
+			resp.Skipped = append(resp.Skipped, userBean.BulkUserGroupSkippedItem{EmailId: email, Reason: "Failed to apply one or more permission group changes"})
+		}
+	}
+	return resp, nil
 }
 
 func (impl *UserServiceImpl) GetByIdIncludeDeleted(id int32) (*userBean.UserInfo, error) {

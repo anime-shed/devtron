@@ -53,6 +53,8 @@ func (router UserRouterImpl) InitUserRouter(userAuthRouter *mux.Router) {
 		HandlerFunc(router.userRestHandler.UpdateUser).Methods("PUT")
 	userAuthRouter.Path("/v2").
 		HandlerFunc(router.userRestHandler.UpdateUser).Methods("PUT") // v2 apis are opened for consistent dashboard handling, internally V1 methods are used
+	userAuthRouter.Path("/v2/bulk/groups").
+		HandlerFunc(router.userRestHandler.BulkUpdateUserRoleGroups).Methods("PATCH", "PUT")
 	userAuthRouter.Path("/bulk").
 		HandlerFunc(router.userRestHandler.BulkDeleteUsers).Methods("DELETE")
 	userAuthRouter.Path("/{id}").

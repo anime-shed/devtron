@@ -56,6 +56,35 @@ paths:
           required: false
           schema:
             type: boolean
+        - name: roleType
+          in: query
+          description: Access-level filters. Repeat the parameter for multiple values.
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [super_admin, super_read_only, group_only, direct, none]
+        - name: groupId
+          in: query
+          description: Permission group IDs. Repeat the parameter for multiple values.
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int32
+        - name: activity
+          in: query
+          description: Login-activity filter
+          required: false
+          schema:
+            type: string
+            enum: [active_7d, active_30d, stale_30d, never]
       responses:
         '200':
           description: List of users
@@ -221,6 +250,86 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/User'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /orchestrator/user/v2/bulk/groups:
+    put:
+      description: Add or remove permission groups for multiple users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkUserGroupUpdateRequest'
+      responses:
+        '200':
+          description: Permission groups updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkUserGroupUpdateResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      description: Add or remove permission groups for multiple users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkUserGroupUpdateRequest'
+      responses:
+        '200':
+          description: Permission groups updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkUserGroupUpdateResponse'
         '400':
           description: Bad Request
           content:
@@ -506,6 +615,15 @@ components:
           items:
             $ref: '#/components/schemas/RoleFilter'
           description: Role filters objects
+        superAdmin:
+          type: boolean
+          description: Whether the user has Super Admin access
+        superReadOnly:
+          type: boolean
+          description: Whether the user has built-in Super Read Only access
+        directPermissionCount:
+          type: integer
+          description: Number of direct role mappings, excluding super roles
         createdOn:
           type: string
           format: date-time
@@ -584,6 +702,82 @@ components:
         totalCount:
           type: integer
           description: Total number of users
+        summary:
+          $ref: '#/components/schemas/UserListingSummary'
+
+    UserListingSummary:
+      type: object
+      properties:
+        totalUsers:
+          type: integer
+        superAdminCount:
+          type: integer
+        superReadOnlyCount:
+          type: integer
+        active30dCount:
+          type: integer
+        neverLoggedInCount:
+          type: integer
+
+    UserListingFilter:
+      type: object
+      properties:
+        searchKey:
+          type: string
+        roleType:
+          type: array
+          items:
+            type: string
+            enum: [super_admin, super_read_only, group_only, direct, none]
+        groupId:
+          type: array
+          items:
+            type: integer
+            format: int32
+        activity:
+          type: string
+          enum: [active_7d, active_30d, stale_30d, never, '']
+
+    BulkUserGroupUpdateRequest:
+      type: object
+      required:
+        - action
+        - groupIds
+      properties:
+        action:
+          type: string
+          enum: [add, remove]
+        groupIds:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            format: int32
+        userIds:
+          type: array
+          items:
+            type: integer
+            format: int32
+        selectAll:
+          type: boolean
+          description: Explicit confirmation that a filterless listingRequest intentionally targets all users
+        listingRequest:
+          $ref: '#/components/schemas/UserListingFilter'
+
+    BulkUserGroupUpdateResponse:
+      type: object
+      properties:
+        updatedCount:
+          type: integer
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              emailId:
+                type: string
+              reason:
+                type: string
 
     BulkDeleteRequest:
       type: object
@@ -620,6 +814,12 @@ components:
         superAdmin:
           type: boolean
           description: Whether user is super admin
+        superReadOnly:
+          type: boolean
+          description: Whether user has built-in Super Read Only access
+        directPermissionCount:
+          type: integer
+          description: Number of direct role mappings, excluding super roles
         lastLoginTime:
           type: string
           format: date-time

@@ -18,9 +18,11 @@ package helper
 
 import (
 	"fmt"
+	"strings"
 
 	bean2 "github.com/devtron-labs/devtron/pkg/auth/user/bean"
 	"github.com/devtron-labs/devtron/util"
+	"github.com/go-pg/pg"
 )
 
 func GetQueryForUserListingWithFilters(req *bean2.ListingRequest) (string, []interface{}) {
@@ -30,6 +32,65 @@ func GetQueryForUserListingWithFilters(req *bean2.ListingRequest) (string, []int
 	if len(req.SearchKey) > 0 {
 		whereCondition += " AND email_id ilike ? "
 		queryParams = append(queryParams, util.GetLIKEClauseQueryParam(req.SearchKey))
+	}
+
+	if req.HasGroupFilter {
+		if len(req.GroupFilterEmails) == 0 {
+			whereCondition += " AND FALSE "
+		} else {
+			whereCondition += " AND LOWER(user_model.email_id) IN (?) "
+			queryParams = append(queryParams, pg.In(req.GroupFilterEmails))
+		}
+	}
+
+	if len(req.RoleTypes) > 0 {
+		var roleClauses []string
+		for _, rt := range req.RoleTypes {
+			switch strings.ToLower(strings.TrimSpace(rt)) {
+			case "super_admin":
+				roleClauses = append(roleClauses, "EXISTS (SELECT 1 FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = user_model.id AND r.role = ?)")
+				queryParams = append(queryParams, bean2.SUPERADMIN)
+			case "super_read_only":
+				roleClauses = append(roleClauses, "EXISTS (SELECT 1 FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = user_model.id AND r.role = ?)")
+				queryParams = append(queryParams, bean2.SUPERREADONLY)
+			case "direct":
+				roleClauses = append(roleClauses, "(NOT EXISTS (SELECT 1 FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = user_model.id AND r.role IN (?, ?)) AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = user_model.id))")
+				queryParams = append(queryParams, bean2.SUPERADMIN, bean2.SUPERREADONLY)
+			case "group_only":
+				if len(req.GroupedUserEmails) == 0 {
+					roleClauses = append(roleClauses, "FALSE")
+				} else {
+					roleClauses = append(roleClauses, "(NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = user_model.id) AND LOWER(user_model.email_id) IN (?))")
+					queryParams = append(queryParams, pg.In(req.GroupedUserEmails))
+				}
+			case "none":
+				if len(req.GroupedUserEmails) == 0 {
+					roleClauses = append(roleClauses, "NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = user_model.id)")
+				} else {
+					roleClauses = append(roleClauses, "(NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = user_model.id) AND LOWER(user_model.email_id) NOT IN (?))")
+					queryParams = append(queryParams, pg.In(req.GroupedUserEmails))
+				}
+			default:
+				roleClauses = append(roleClauses, "FALSE")
+			}
+		}
+		if len(roleClauses) > 0 {
+			whereCondition += " AND (" + strings.Join(roleClauses, " OR ") + ") "
+		}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(req.Activity)) {
+	case "active_7d":
+		whereCondition += " AND au.updated_on IS NOT NULL AND au.updated_on >= NOW() - INTERVAL '7 days' "
+	case "active_30d":
+		whereCondition += " AND au.updated_on IS NOT NULL AND au.updated_on >= NOW() - INTERVAL '30 days' "
+	case "stale_30d":
+		whereCondition += " AND au.updated_on IS NOT NULL AND au.updated_on < NOW() - INTERVAL '30 days' "
+	case "never":
+		whereCondition += " AND au.updated_on IS NULL "
+	case "":
+	default:
+		whereCondition += " AND FALSE "
 	}
 
 	if len(req.SortBy) > 0 && !req.CountCheck {

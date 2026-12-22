@@ -47,6 +47,7 @@ func BuildUserInfoResponseAdapter(requestUserInfo *bean2.UserInfo, emailId strin
 		Groups:        requestUserInfo.Groups,
 		RoleFilters:   requestUserInfo.RoleFilters,
 		SuperAdmin:    requestUserInfo.SuperAdmin,
+		SuperReadOnly: requestUserInfo.SuperReadOnly,
 		UserRoleGroup: requestUserInfo.UserRoleGroup,
 	}
 }
