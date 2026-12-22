@@ -249,21 +249,24 @@ func (impl *ClusterServiceImplExtended) Update(ctx context.Context, bean *bean.C
 
 	// if git-ops configured and ArgoCD module is installed, then only update cluster in ACD, otherwise ignore
 	if gitOpsConfigurationStatus.IsGitOpsConfiguredAndArgoCdInstalled() {
-
-		cl := impl.ConvertClusterBeanObjectToCluster(bean)
-		_, err = impl.argoCDClientWrapper.CreateCluster(ctx, &cluster3.ClusterCreateRequest{Upsert: true, Cluster: cl})
-		if err != nil {
-			impl.logger.Errorw("service err, Update", "error", err, "payload", cl)
-			userMsg := "failed to update on cluster via ACD"
-			if strings.Contains(err.Error(), commonBean.DefaultClusterUrl) {
-				userMsg = fmt.Sprintf("%s, %s", err.Error(), ", successfully updated in ACD")
+		if azureAuth.IsAzureAuthConfig(bean.Config) {
+			impl.logger.Warnw("skipping ArgoCD cluster sync for Azure Workload Identity cluster (ArgoCD exec-plugin registration not supported in v1)", "clusterName", bean.ClusterName)
+		} else {
+			cl := impl.ConvertClusterBeanObjectToCluster(bean)
+			_, err = impl.argoCDClientWrapper.CreateCluster(ctx, &cluster3.ClusterCreateRequest{Upsert: true, Cluster: cl})
+			if err != nil {
+				impl.logger.Errorw("service err, Update", "error", err, "payload", cl)
+				userMsg := "failed to update on cluster via ACD"
+				if strings.Contains(err.Error(), commonBean.DefaultClusterUrl) {
+					userMsg = fmt.Sprintf("%s, %s", err.Error(), ", successfully updated in ACD")
+				}
+				err = &util.ApiError{
+					Code:            constants.ClusterUpdateACDFailed,
+					InternalMessage: err.Error(),
+					UserMessage:     userMsg,
+				}
+				return nil, err
 			}
-			err = &util.ApiError{
-				Code:            constants.ClusterUpdateACDFailed,
-				InternalMessage: err.Error(),
-				UserMessage:     userMsg,
-			}
-			return nil, err
 		}
 	}
 
@@ -340,29 +343,33 @@ func (impl *ClusterServiceImplExtended) Save(ctx context.Context, bean *bean.Clu
 
 	// if git-ops configured and ArgoCD module is installed, then only add cluster in ACD, otherwise ignore
 	if gitOpsConfigurationStatus.IsGitOpsConfiguredAndArgoCdInstalled() {
-		//create it into argo cd as well
-		cl := impl.ConvertClusterBeanObjectToCluster(bean)
+		if azureAuth.IsAzureAuthConfig(bean.Config) {
+			impl.logger.Warnw("skipping ArgoCD cluster sync for Azure Workload Identity cluster (ArgoCD exec-plugin registration not supported in v1)", "clusterName", bean.ClusterName)
+		} else {
+			//create it into argo cd as well
+			cl := impl.ConvertClusterBeanObjectToCluster(bean)
 
-		_, err = impl.argoCDClientWrapper.CreateCluster(ctx, &cluster3.ClusterCreateRequest{Upsert: true, Cluster: cl})
-		if err != nil {
-			impl.logger.Errorw("service err, Save", "err", err, "payload", cl)
-			err1 := impl.ClusterServiceImpl.Delete(bean, userId) //FIXME nishant call local
-			if err1 != nil {
-				impl.logger.Errorw("service err, Save, delete on rollback", "err", err, "payload", bean)
+			_, err = impl.argoCDClientWrapper.CreateCluster(ctx, &cluster3.ClusterCreateRequest{Upsert: true, Cluster: cl})
+			if err != nil {
+				impl.logger.Errorw("service err, Save", "err", err, "payload", cl)
+				err1 := impl.ClusterServiceImpl.Delete(bean, userId) //FIXME nishant call local
+				if err1 != nil {
+					impl.logger.Errorw("service err, Save, delete on rollback", "err", err, "payload", bean)
+					err = &util.ApiError{
+						Code:            constants.ClusterDBRollbackFailed,
+						InternalMessage: err.Error(),
+						UserMessage:     "failed to rollback cluster from db as it has failed in registering on ACD",
+					}
+					return nil, err
+
+				}
 				err = &util.ApiError{
-					Code:            constants.ClusterDBRollbackFailed,
+					Code:            constants.ClusterCreateACDFailed,
 					InternalMessage: err.Error(),
-					UserMessage:     "failed to rollback cluster from db as it has failed in registering on ACD",
+					UserMessage:     "failed to register on ACD, rollback completed from db",
 				}
 				return nil, err
-
 			}
-			err = &util.ApiError{
-				Code:            constants.ClusterCreateACDFailed,
-				InternalMessage: err.Error(),
-				UserMessage:     "failed to register on ACD, rollback completed from db",
-			}
-			return nil, err
 		}
 	}
 

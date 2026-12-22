@@ -152,7 +152,7 @@ components:
     annotations: {}
   argocdDexServer:
     registry: "ghcr.io/dexidp"
-    image: "dex:v2.46.0"
+    image: "dex:v2.46.1"
     imagePullPolicy: IfNotPresent
     podLabels: {}
     serviceAccount:

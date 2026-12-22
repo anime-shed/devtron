@@ -33,6 +33,7 @@ import (
 	v1 "github.com/devtron-labs/devtron/pkg/infraConfig/bean/v1"
 	infraConfigAudit "github.com/devtron-labs/devtron/pkg/infraConfig/service/audit"
 	k8s2 "github.com/devtron-labs/devtron/pkg/k8s"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/devtron-labs/devtron/pkg/pipeline"
 	bean3 "github.com/devtron-labs/devtron/pkg/pipeline/bean"
 	"github.com/devtron-labs/devtron/pkg/pipeline/executors"
@@ -286,7 +287,7 @@ func (impl *WorkflowServiceImpl) getClusterConfig(workflowRequest *types.Workflo
 	env := workflowRequest.Env
 	if workflowRequest.IsExtRun {
 		configMap := env.Cluster.Config
-		bearerToken := configMap[commonBean.BearerToken]
+		bearerToken := azureAuth.ResolveClusterBearerSentinel(configMap)
 		clusterConfig := &k8s.ClusterConfig{
 			ClusterName:           env.Cluster.ClusterName,
 			BearerToken:           bearerToken,

@@ -92,6 +92,27 @@ func TestValidateConnectorConfig(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "rejects microsoft connector with neither clientSecret nor clientAssertion",
+			cfg: Config{
+				Type: "microsoft",
+				Config: map[string]interface{}{
+					"clientID": "app-id",
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "accepts microsoft connector with clientSecret only",
+			cfg: Config{
+				Type: "microsoft",
+				Config: map[string]interface{}{
+					"clientID":     "app-id",
+					"clientSecret": "my-secret",
+				},
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tc := range tests {
@@ -169,8 +190,9 @@ func TestSecureCredentialsPreservesWorkloadIdentityRefs(t *testing.T) {
 
 func TestDexImageSupportsClientAssertion(t *testing.T) {
 	cases := map[string]bool{
-		"ghcr.io/dexidp/dex:v2.46.0":       true,
-		"ghcr.io/dexidp/dex:v2.47.1":       true,
+		"ghcr.io/dexidp/dex:v2.46.0":  true,
+		"ghcr.io/dexidp/dex:v2.46.1":  true,
+		"ghcr.io/dexidp/dex:v2.47.1":  true,
 		"ghcr.io/dexidp/dex:v3.0.0":        true,
 		"quay.io/devtron/dex:v2.30.2":      false,
 		"ghcr.io/dexidp/dex:v2.45.9":       false,

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -825,6 +826,18 @@ func normalizeClusterServerUrlForMatch(raw string) string {
 	return s
 }
 
+var (
+	devtronClusterNameInvalidChars = regexp.MustCompile(`[^a-z0-9-]+`)
+	devtronClusterNameValidPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$`)
+)
+
+func sanitizeDevtronClusterName(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = devtronClusterNameInvalidChars.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	return s
+}
+
 func (impl ClusterRestHandlerImpl) ListAzureSubscriptions(w http.ResponseWriter, r *http.Request) {
 	userId, err := impl.userService.GetLoggedInUser(r)
 	if userId == 0 || err != nil {
@@ -836,9 +849,15 @@ func (impl ClusterRestHandlerImpl) ListAzureSubscriptions(w http.ResponseWriter,
 		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
 		return
 	}
-	q := r.URL.Query()
+	if !azureAuth.IsPodWorkloadIdentityConfigured() {
+		common.WriteJsonResp(w, nil, &azureAuth.AzureSubscriptionsResponseDto{
+			Subscriptions:      make([]azureAuth.AzureSubscriptionDto, 0),
+			IdentityConfigured: false,
+		}, http.StatusOK)
+		return
+	}
 	client := azureAuth.NewAKSDiscoveryClient(impl.logger, nil)
-	resp, err := client.ListSubscriptions(r.Context(), q.Get("authType"), q.Get("clientId"), q.Get("tenantId"))
+	resp, err := client.ListSubscriptions(r.Context(), azureAuth.AuthTypeWorkloadIdentity, "", "")
 	if err != nil {
 		impl.logger.Errorw("error listing Azure subscriptions", "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
@@ -858,9 +877,13 @@ func (impl ClusterRestHandlerImpl) DiscoverAzureAKSClusters(w http.ResponseWrite
 		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
 		return
 	}
+	if !azureAuth.IsPodWorkloadIdentityConfigured() {
+		common.WriteJsonResp(w, nil, make([]azureAuth.DiscoveredAKSClusterDto, 0), http.StatusOK)
+		return
+	}
 	q := r.URL.Query()
 	client := azureAuth.NewAKSDiscoveryClient(impl.logger, nil)
-	discovered, err := client.DiscoverAKSClusters(r.Context(), q.Get("subscriptionId"), q.Get("authType"), q.Get("clientId"), q.Get("tenantId"))
+	discovered, err := client.DiscoverAKSClusters(r.Context(), q.Get("subscriptionId"), azureAuth.AuthTypeWorkloadIdentity, "", "")
 	if err != nil {
 		impl.logger.Errorw("error discovering Azure AKS clusters", "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
@@ -910,10 +933,6 @@ func (impl ClusterRestHandlerImpl) ImportAzureAKSClusters(w http.ResponseWriter,
 		return
 	}
 	token := r.Header.Get("token")
-	if ok := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionCreate, "*"); !ok {
-		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
-		return
-	}
 
 	var req AzureAKSImportRequest
 	if err = json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -922,6 +941,18 @@ func (impl ClusterRestHandlerImpl) ImportAzureAKSClusters(w http.ResponseWriter,
 	}
 	if len(req.Clusters) == 0 {
 		common.WriteJsonResp(w, errors.New("no clusters selected for import"), nil, http.StatusBadRequest)
+		return
+	}
+	canCreate := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionCreate, "*")
+	hasNewCluster := false
+	for _, item := range req.Clusters {
+		if item.ExistingClusterId <= 0 {
+			hasNewCluster = true
+			break
+		}
+	}
+	if hasNewCluster && !canCreate {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
 		return
 	}
 	authType := strings.TrimSpace(req.AuthType)
@@ -942,8 +973,37 @@ func (impl ClusterRestHandlerImpl) ImportAzureAKSClusters(w http.ResponseWriter,
 			AksClusterName:     item.AksClusterName,
 			DevtronClusterName: strings.TrimSpace(item.DevtronClusterName),
 		}
-		if resItem.DevtronClusterName == "" {
-			resItem.DevtronClusterName = strings.ToLower(strings.TrimSpace(item.AksClusterName))
+		if item.ExistingClusterId <= 0 {
+			if resItem.DevtronClusterName == "" {
+				resItem.DevtronClusterName = sanitizeDevtronClusterName(item.AksClusterName)
+			} else {
+				resItem.DevtronClusterName = sanitizeDevtronClusterName(resItem.DevtronClusterName)
+			}
+			if !devtronClusterNameValidPattern.MatchString(resItem.DevtronClusterName) {
+				resItem.Action = "failed"
+				resItem.Error = "invalid Devtron cluster name; must contain lowercase alphanumeric characters or hyphens"
+				results = append(results, resItem)
+				continue
+			}
+		}
+
+		var existing *bean2.ClusterBean
+		if item.ExistingClusterId > 0 {
+			var findErr error
+			existing, findErr = impl.clusterService.FindById(item.ExistingClusterId)
+			if findErr != nil {
+				resItem.Action = "failed"
+				resItem.Error = findErr.Error()
+				results = append(results, resItem)
+				continue
+			}
+			resItem.DevtronClusterName = existing.ClusterName
+			if ok := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionUpdate, strings.ToLower(existing.ClusterName)); !ok {
+				resItem.Action = "failed"
+				resItem.Error = "unauthorized to update cluster " + existing.ClusterName
+				results = append(results, resItem)
+				continue
+			}
 		}
 
 		ep, epErr := client.GetAKSClusterEndpointInfo(ctx, item.SubscriptionId, item.ResourceGroup, item.AksClusterName, authType, req.ClientId, req.TenantId)
@@ -954,38 +1014,44 @@ func (impl ClusterRestHandlerImpl) ImportAzureAKSClusters(w http.ResponseWriter,
 			continue
 		}
 
-		cfg := map[string]string{
-			azureAuth.AuthTypeKey:            authType,
-			azureAuth.AzureSubscriptionIdKey: strings.TrimSpace(item.SubscriptionId),
-			azureAuth.AzureResourceGroupKey:  strings.TrimSpace(item.ResourceGroup),
-			azureAuth.AzureClusterNameKey:    strings.TrimSpace(item.AksClusterName),
+		insecureSkip := item.InsecureSkipTlsVerify
+		if ep.CAData == "" && !insecureSkip {
+			resItem.Action = "failed"
+			resItem.Error = "Azure ARM did not return a CA certificate for this cluster; refusing to disable TLS verification"
+			results = append(results, resItem)
+			continue
 		}
+
+		cfg := make(map[string]string)
+		if existing != nil && existing.Config != nil {
+			for k, v := range existing.Config {
+				cfg[k] = v
+			}
+		}
+		cfg[azureAuth.AuthTypeKey] = authType
+		cfg[azureAuth.AzureSubscriptionIdKey] = strings.TrimSpace(item.SubscriptionId)
+		cfg[azureAuth.AzureResourceGroupKey] = strings.TrimSpace(item.ResourceGroup)
+		cfg[azureAuth.AzureClusterNameKey] = strings.TrimSpace(item.AksClusterName)
 		if strings.TrimSpace(req.ClientId) != "" {
 			cfg[azureAuth.AzureClientIdKey] = strings.TrimSpace(req.ClientId)
+		} else {
+			delete(cfg, azureAuth.AzureClientIdKey)
 		}
 		if strings.TrimSpace(req.TenantId) != "" {
 			cfg[azureAuth.AzureTenantIdKey] = strings.TrimSpace(req.TenantId)
+		} else {
+			delete(cfg, azureAuth.AzureTenantIdKey)
 		}
-		insecureSkip := item.InsecureSkipTlsVerify
 		if ep.CAData != "" && !insecureSkip {
 			cfg[commonBean.CertificateAuthorityData] = ep.CAData
-		} else if ep.CAData == "" {
-			insecureSkip = true
 		}
+		azureAuth.ScrubStaticSecretsForAzureAuth(cfg)
 
-		if item.ExistingClusterId > 0 {
-			existing, findErr := impl.clusterService.FindById(item.ExistingClusterId)
-			if findErr != nil {
-				resItem.Action = "failed"
-				resItem.Error = findErr.Error()
-				results = append(results, resItem)
-				continue
-			}
+		if existing != nil {
 			existing.ServerUrl = ep.ServerUrl
 			existing.InsecureSkipTLSVerify = insecureSkip
 			existing.Config = cfg
 			existing.Active = true
-			resItem.DevtronClusterName = existing.ClusterName
 			updated, updErr := impl.clusterService.Update(ctx, existing, userId)
 			if updErr != nil {
 				resItem.Action = "failed"

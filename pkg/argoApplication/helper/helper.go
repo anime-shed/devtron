@@ -8,6 +8,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/argoApplication/bean"
 	"github.com/devtron-labs/devtron/pkg/cluster/repository"
 	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
+	"go.uber.org/zap"
 	"strconv"
 	"strings"
 )
@@ -34,7 +35,10 @@ func DecodeExternalArgoAppId(appId string) (*bean.ArgoAppIdentifier, error) {
 func ConvertClusterBeanToGrpcConfig(cluster repository.Cluster) *gRPC.ClusterConfig {
 	token, err := azureAuth.ResolveRuntimeToken(context.Background(), cluster.Config, nil)
 	if err != nil {
-		token = cluster.Config[commonBean.BearerToken]
+		zap.L().Sugar().Errorw("failed to acquire Azure runtime token for argo gRPC ClusterConfig", "clusterId", cluster.Id, "clusterName", cluster.ClusterName, "err", err)
+		if !azureAuth.IsAzureAuthConfig(cluster.Config) {
+			token = cluster.Config[commonBean.BearerToken]
+		}
 	}
 	config := &gRPC.ClusterConfig{
 		ApiServerUrl:          cluster.ServerUrl,

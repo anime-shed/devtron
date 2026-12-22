@@ -145,9 +145,17 @@ func (r *Config) updateSecretFromBase(baseConfigData *Config, key string) {
 }
 
 func (r *Config) validateConnectorConfig() error {
+	return r.validateConnectorConfigWithMode(true)
+}
+
+func (r *Config) validateConnectorConfigWithMode(requireCredential bool) error {
 	assertion := stringConfigValue(r.Config, ClientAssertion)
 	secret := stringConfigValue(r.Config, ClientSecret)
 	if assertion == "" {
+		if requireCredential && strings.EqualFold(r.Type, MicrosoftConnectorType) && secret == "" {
+			msg := "microsoft SSO connector requires either clientSecret or clientAssertion"
+			return internalUtil.NewApiError(http.StatusBadRequest, msg, msg)
+		}
 		return nil
 	}
 	if !strings.EqualFold(r.Type, MicrosoftConnectorType) {
@@ -367,7 +375,7 @@ func (impl SSOLoginServiceImpl) UpdateSSOLogin(request *bean.SSOLoginDto) (*bean
 		impl.logger.Errorw("error while Unmarshalling model's config", "error", err)
 		return nil, err
 	}
-	if err = configData.validateConnectorConfig(); err != nil {
+	if err = configData.validateConnectorConfigWithMode(false); err != nil {
 		return nil, err
 	}
 	configData.updateCredentialsFromBase(&modelConfigData)

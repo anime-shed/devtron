@@ -389,16 +389,20 @@ type azureBearerRoundTripper struct {
 }
 
 func (rt *azureBearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	// Guard against double-wrapping when USE_CUSTOM_HTTP_TRANSPORT wraps the transport before HTTPClientFor.
+	if req.Header.Get("Authorization") != "" {
+		return base.RoundTrip(req)
+	}
 	token, err := rt.provider.GetToken(req.Context(), rt.cfg)
 	if err != nil {
 		return nil, err
 	}
 	cloned := req.Clone(req.Context())
 	cloned.Header.Set("Authorization", "Bearer "+token)
-	base := rt.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
 	return base.RoundTrip(cloned)
 }
 

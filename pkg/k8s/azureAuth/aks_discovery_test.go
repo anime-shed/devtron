@@ -18,9 +18,17 @@ package azureAuth
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,14 +36,37 @@ import (
 	"go.uber.org/zap"
 )
 
+func generateTestCAPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed generating key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-aks-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("failed creating cert: %v", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
 func TestAKSDiscoveryClientMultiSubAndEndpointExtraction(t *testing.T) {
+	caPEM := generateTestCAPEM(t)
+	caB64 := base64.StdEncoding.EncodeToString(caPEM)
 	sampleKubeconfig := `apiVersion: v1
 kind: Config
 clusters:
 - name: fa-debug
   cluster:
     server: https://fa-debug-dns-12345.hcp.centralindia.azmk8s.io:443
-    certificate-authority-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t
+    certificate-authority-data: ` + caB64 + `
 users:
 - name: clusterUser
   user:
@@ -93,7 +124,22 @@ users:
 	if ep.ServerUrl != "https://fa-debug-dns-12345.hcp.centralindia.azmk8s.io:443" {
 		t.Fatalf("unexpected serverUrl: %s", ep.ServerUrl)
 	}
-	if ep.CAData != "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t" {
-		t.Fatalf("unexpected CAData: %s", ep.CAData)
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(ep.CAData)) {
+		t.Fatalf("expected CAData to be decoded PEM accepted by x509.CertPool, got: %q", ep.CAData)
+	}
+}
+
+func TestAKSDiscoveryRejectsCrossHostNextLinkAndSanitizesErrors(t *testing.T) {
+	if err := validateARMNextLink("https://management.azure.com", "https://evil.example.com/steal"); err == nil {
+		t.Fatalf("expected cross-host nextLink to be rejected")
+	}
+	if err := validateARMNextLink("https://management.azure.com", "https://management.azure.com/subscriptions?skiptoken=abc"); err != nil {
+		t.Fatalf("expected same-host nextLink to succeed, got %v", err)
+	}
+
+	err := formatARMError(http.StatusForbidden, []byte(`{"error":{"code":"AuthorizationFailed","message":"no permission"}}`))
+	if !strings.Contains(err.Error(), "AuthorizationFailed") || strings.Contains(err.Error(), "management.azure.com") {
+		t.Fatalf("unexpected formatted ARM error: %v", err)
 	}
 }

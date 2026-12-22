@@ -18,6 +18,7 @@ package azureAuth
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -77,7 +78,7 @@ type DiscoveredAKSClusterDto struct {
 
 type AKSEndpointInfo struct {
 	ServerUrl string
-	CAData    string // base64-encoded PEM CA certificate (as stored in kubeconfig certificate-authority-data)
+	CAData    string // PEM-encoded CA certificate ready for rest.TLSClientConfig.CAData
 }
 
 type AKSDiscoveryClient struct {
@@ -115,7 +116,38 @@ func normalizeAuthConfigForARM(authType, clientID, tenantID string) AzureAuthCon
 	}
 }
 
+func validateARMNextLink(baseURL, nextLink string) error {
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return fmt.Errorf("invalid ARM base URL: %w", err)
+	}
+	next, err := url.Parse(strings.TrimSpace(nextLink))
+	if err != nil {
+		return fmt.Errorf("invalid ARM nextLink URL: %w", err)
+	}
+	if !strings.EqualFold(base.Scheme, next.Scheme) || !strings.EqualFold(base.Host, next.Host) {
+		return fmt.Errorf("refusing to follow ARM nextLink to different host %q", next.Host)
+	}
+	return nil
+}
+
+func formatARMError(statusCode int, body []byte) error {
+	var armErr struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &armErr) == nil && (armErr.Error.Code != "" || armErr.Error.Message != "") {
+		return fmt.Errorf("azure ARM returned HTTP %d (%s): %s", statusCode, armErr.Error.Code, armErr.Error.Message)
+	}
+	return fmt.Errorf("azure ARM request failed with HTTP %d", statusCode)
+}
+
 func (c *AKSDiscoveryClient) doARMRequest(ctx context.Context, method, reqURL string, authCfg AzureAuthConfig) ([]byte, error) {
+	if err := validateARMNextLink(c.armBaseURL, reqURL); err != nil {
+		return nil, err
+	}
 	token, err := c.provider.GetToken(ctx, authCfg)
 	if err != nil {
 		return nil, err
@@ -141,9 +173,15 @@ func (c *AKSDiscoveryClient) doARMRequest(ctx context.Context, method, reqURL st
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("azure ARM %s %s returned HTTP %d: %s", method, reqURL, resp.StatusCode, strings.TrimSpace(string(body)))
+		c.logger.Warnw("azure ARM request failed", "method", method, "status", resp.StatusCode, "body", strings.TrimSpace(string(body)))
+		return nil, formatARMError(resp.StatusCode, body)
 	}
 	return body, nil
+}
+
+// IsPodWorkloadIdentityConfigured reports whether standard AKS Workload Identity env vars are present on the pod.
+func IsPodWorkloadIdentityConfigured() bool {
+	return os.Getenv("AZURE_CLIENT_ID") != "" || os.Getenv("AZURE_FEDERATED_TOKEN_FILE") != ""
 }
 
 // ListSubscriptions lists all enabled Azure subscriptions visible to the configured Azure identity.
@@ -151,7 +189,7 @@ func (c *AKSDiscoveryClient) ListSubscriptions(ctx context.Context, authType, cl
 	authCfg := normalizeAuthConfigForARM(authType, clientID, tenantID)
 	respDto := &AzureSubscriptionsResponseDto{
 		Subscriptions:      make([]AzureSubscriptionDto, 0),
-		IdentityConfigured: os.Getenv("AZURE_CLIENT_ID") != "" || os.Getenv("AZURE_FEDERATED_TOKEN_FILE") != "",
+		IdentityConfigured: IsPodWorkloadIdentityConfigured(),
 		DefaultClientId:    os.Getenv("AZURE_CLIENT_ID"),
 		DefaultTenantId:    os.Getenv("AZURE_TENANT_ID"),
 	}
@@ -362,9 +400,22 @@ func parseEndpointInfoFromKubeconfig(kubeconfigYAML []byte) (*AKSEndpointInfo, e
 	if len(parsed.Clusters) == 0 || strings.TrimSpace(parsed.Clusters[0].Cluster.Server) == "" {
 		return nil, fmt.Errorf("kubeconfig returned by Azure ARM does not contain a cluster server URL")
 	}
+	caRaw := strings.TrimSpace(parsed.Clusters[0].Cluster.CertificateAuthorityData)
+	caPEM := ""
+	if caRaw != "" {
+		decoded, err := base64.StdEncoding.DecodeString(caRaw)
+		if err != nil {
+			return nil, fmt.Errorf("failed to base64-decode cluster CA certificate from Azure ARM kubeconfig: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(decoded) {
+			return nil, fmt.Errorf("cluster CA certificate from Azure ARM kubeconfig is not valid PEM")
+		}
+		caPEM = string(decoded)
+	}
 	return &AKSEndpointInfo{
 		ServerUrl: strings.TrimRight(strings.TrimSpace(parsed.Clusters[0].Cluster.Server), "/"),
-		CAData:    strings.TrimSpace(parsed.Clusters[0].Cluster.CertificateAuthorityData),
+		CAData:    caPEM,
 	}, nil
 }
 
