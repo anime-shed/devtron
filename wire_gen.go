@@ -182,6 +182,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/deployment/common"
 	read8 "github.com/devtron-labs/devtron/pkg/deployment/common/read"
 	"github.com/devtron-labs/devtron/pkg/deployment/deployedApp"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/devtron-labs/devtron/pkg/deployment/deployedApp/status/resourceTree"
 	"github.com/devtron-labs/devtron/pkg/deployment/gitOps/config"
 	"github.com/devtron-labs/devtron/pkg/deployment/gitOps/git"
@@ -371,7 +372,7 @@ func InitializeApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	k8sServiceImpl, err := k8s.NewK8sUtil(sugaredLogger, k8sRuntimeConfig)
+	k8sServiceImpl, err := azureAuth.NewAzureAwareK8sUtil(sugaredLogger, k8sRuntimeConfig)
 	if err != nil {
 		return nil, err
 	}

@@ -17,20 +17,39 @@
 package sso
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	globalConfig "github.com/devtron-labs/devtron/pkg/auth/authorisation/globalConfig"
 	"github.com/devtron-labs/devtron/pkg/auth/user/bean"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/devtron-labs/common-lib/utils/k8s"
+	internalUtil "github.com/devtron-labs/devtron/internal/util"
 	"github.com/devtron-labs/devtron/pkg/auth/authentication"
 
 	util2 "github.com/devtron-labs/devtron/util"
 	"github.com/go-pg/pg"
 	"go.uber.org/zap"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 )
+
+type WorkloadIdentityStatusDto struct {
+	WorkloadIdentityConfigured       bool   `json:"workloadIdentityConfigured"`
+	ServiceAccountClientIdConfigured bool   `json:"serviceAccountClientIdConfigured"`
+	PodLabelConfigured               bool   `json:"podLabelConfigured"`
+	DexImage                         string `json:"dexImage"`
+	DexSupportsClientAssertion       bool   `json:"dexSupportsClientAssertion"`
+	RecommendedAssertionEnv          string `json:"recommendedAssertionEnv"`
+	RecommendedClientIdEnv           string `json:"recommendedClientIdEnv"`
+	RecommendedTenantEnv             string `json:"recommendedTenantEnv"`
+}
 
 type SSOLoginService interface {
 	CreateSSOLogin(userInfo *bean.SSOLoginDto) (*bean.SSOLoginDto, error)
@@ -38,6 +57,7 @@ type SSOLoginService interface {
 	GetById(id int32) (*bean.SSOLoginDto, error)
 	GetAll() ([]*bean.SSOLoginDto, error)
 	GetByName(name string) (*bean.SSOLoginDto, error)
+	GetWorkloadIdentityStatus(ctx context.Context) (*WorkloadIdentityStatusDto, error)
 }
 
 type SSOLoginServiceImpl struct {
@@ -60,8 +80,37 @@ func (r *Config) IsSsoLdap() bool {
 	return r.Name == LDAP
 }
 
+func isEnvVarReference(v interface{}) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	return envVarRefPattern.MatchString(strings.TrimSpace(s))
+}
+
+func stringConfigValue(cfg map[string]interface{}, key string) string {
+	if cfg == nil {
+		return ""
+	}
+	v, ok := cfg[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func (r *Config) hasClientAssertion() bool {
+	return stringConfigValue(r.Config, ClientAssertion) != ""
+}
+
 func (r *Config) secureCredentials() {
-	r.secureCredentialValue(ClientID)
+	if !r.hasClientAssertion() && !isEnvVarReference(r.Config[ClientID]) {
+		r.secureCredentialValue(ClientID)
+	}
 	r.secureCredentialValue(ClientSecret)
 	if r.IsSsoLdap() {
 		r.secureCredentialValue(LdapBindPW)
@@ -76,8 +125,13 @@ func (r *Config) secureCredentialValue(credentialKey string) {
 }
 
 func (r *Config) updateCredentialsFromBase(configFromDb *Config) {
+	if r.hasClientAssertion() {
+		delete(r.Config, ClientSecret)
+	} else {
+		delete(r.Config, ClientAssertion)
+		r.updateSecretFromBase(configFromDb, ClientSecret)
+	}
 	r.updateSecretFromBase(configFromDb, ClientID)
-	r.updateSecretFromBase(configFromDb, ClientSecret)
 	if r.IsSsoLdap() {
 		r.updateSecretFromBase(configFromDb, LdapBindPW)
 		r.updateSecretFromBase(configFromDb, LdapUsernamePrompt)
@@ -90,12 +144,74 @@ func (r *Config) updateSecretFromBase(baseConfigData *Config, key string) {
 	}
 }
 
+func (r *Config) validateConnectorConfig() error {
+	assertion := stringConfigValue(r.Config, ClientAssertion)
+	secret := stringConfigValue(r.Config, ClientSecret)
+	if assertion == "" {
+		return nil
+	}
+	if !strings.EqualFold(r.Type, MicrosoftConnectorType) {
+		return internalUtil.NewApiError(http.StatusBadRequest, "clientAssertion is only supported for the microsoft SSO connector", "clientAssertion is only supported for the microsoft SSO connector")
+	}
+	if secret != "" {
+		return internalUtil.NewApiError(http.StatusBadRequest, "clientSecret and clientAssertion are mutually exclusive", "clientSecret and clientAssertion cannot both be set")
+	}
+	if !isValidClientAssertionPath(assertion) {
+		msg := "clientAssertion must be an environment variable reference (e.g. $AZURE_FEDERATED_TOKEN_FILE) or an absolute path under /var/run/secrets/"
+		return internalUtil.NewApiError(http.StatusBadRequest, msg, msg)
+	}
+	return nil
+}
+
+func isValidClientAssertionPath(val string) bool {
+	if envVarRefPattern.MatchString(val) {
+		return true
+	}
+	if !strings.HasPrefix(val, "/") || strings.Contains(val, "..") {
+		return false
+	}
+	cleaned := path.Clean(val)
+	return strings.HasPrefix(cleaned, "/var/run/secrets/")
+}
+
+func dexImageSupportsClientAssertion(image string) bool {
+	idx := strings.LastIndex(image, ":")
+	if idx < 0 || idx+1 >= len(image) {
+		return false
+	}
+	tag := strings.TrimPrefix(image[idx+1:], "v")
+	if at := strings.Index(tag, "@"); at >= 0 {
+		tag = tag[:at]
+	}
+	parts := strings.Split(tag, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(strings.Split(parts[1], "-")[0])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return major > 2 || (major == 2 && minor >= 46)
+}
+
+var envVarRefPattern = regexp.MustCompile(`^\$[A-Z_][A-Z0-9_]*$`)
+
 const (
-	ClientID           = "clientID"
-	ClientSecret       = "clientSecret"
-	LdapBindPW         = "bindPW"
-	LdapUsernamePrompt = "usernamePrompt"
-	LDAP               = "LDAP"
+	ClientID                     = "clientID"
+	ClientSecret                 = "clientSecret"
+	ClientAssertion              = "clientAssertion"
+	LdapBindPW                   = "bindPW"
+	LdapUsernamePrompt           = "usernamePrompt"
+	LDAP                         = "LDAP"
+	MicrosoftConnectorType       = "microsoft"
+	DexDeploymentName            = "argocd-dex-server"
+	DexServiceAccountName        = "argocd-dex-server"
+	AzureWorkloadIdentityUse     = "azure.workload.identity/use"
+	AzureWorkloadIdentityClient  = "azure.workload.identity/client-id"
+	RecommendedAssertionEnv      = "$AZURE_FEDERATED_TOKEN_FILE"
+	RecommendedClientIdEnv       = "$AZURE_CLIENT_ID"
+	RecommendedTenantEnv         = "$AZURE_TENANT_ID"
 )
 
 func NewSSOLoginServiceImpl(
@@ -126,6 +242,21 @@ func (impl SSOLoginServiceImpl) CreateSSOLogin(request *bean.SSOLoginDto) (*bean
 	configDataByte, err := json.Marshal(request.Config)
 	if err != nil {
 		return nil, err
+	}
+	var createConfigData Config
+	if err = json.Unmarshal(configDataByte, &createConfigData); err != nil {
+		return nil, err
+	}
+	if err = createConfigData.validateConnectorConfig(); err != nil {
+		return nil, err
+	}
+	if createConfigData.hasClientAssertion() {
+		delete(createConfigData.Config, ClientSecret)
+		configDataByte, err = json.Marshal(createConfigData)
+		if err != nil {
+			return nil, err
+		}
+		request.Config = configDataByte
 	}
 
 	existingModel, err := impl.ssoLoginRepository.GetActive()
@@ -236,7 +367,13 @@ func (impl SSOLoginServiceImpl) UpdateSSOLogin(request *bean.SSOLoginDto) (*bean
 		impl.logger.Errorw("error while Unmarshalling model's config", "error", err)
 		return nil, err
 	}
+	if err = configData.validateConnectorConfig(); err != nil {
+		return nil, err
+	}
 	configData.updateCredentialsFromBase(&modelConfigData)
+	if err = configData.validateConnectorConfig(); err != nil {
+		return nil, err
+	}
 	newConfigString, err := json.Marshal(configData)
 	if err != nil {
 		impl.logger.Errorw("error while Marshaling configData", "error", err)
@@ -442,4 +579,51 @@ func (impl SSOLoginServiceImpl) GetByName(name string) (*bean.SSOLoginDto, error
 		Url:    model.Url,
 	}
 	return ssoLoginDto, nil
+}
+
+func (impl SSOLoginServiceImpl) GetWorkloadIdentityStatus(ctx context.Context) (*WorkloadIdentityStatusDto, error) {
+	status := &WorkloadIdentityStatusDto{
+		RecommendedAssertionEnv: RecommendedAssertionEnv,
+		RecommendedClientIdEnv:  RecommendedClientIdEnv,
+		RecommendedTenantEnv:    RecommendedTenantEnv,
+	}
+	_, _, clientset, err := impl.K8sUtil.GetK8sInClusterConfigAndClients()
+	if err != nil {
+		impl.logger.Warnw("unable to create in-cluster k8s client for workload identity status", "err", err)
+		return status, nil
+	}
+	ns := impl.devtronSecretConfig.DevtronDexSecretNamespace
+	if ns == "" {
+		ns = "devtroncd"
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	sa, err := clientset.CoreV1().ServiceAccounts(ns).Get(reqCtx, DexServiceAccountName, metav1.GetOptions{})
+	if err != nil {
+		impl.logger.Warnw("unable to get dex service account", "namespace", ns, "name", DexServiceAccountName, "err", err)
+	} else if sa != nil && strings.TrimSpace(sa.Annotations[AzureWorkloadIdentityClient]) != "" {
+		status.ServiceAccountClientIdConfigured = true
+	}
+
+	deploy, err := clientset.AppsV1().Deployments(ns).Get(reqCtx, DexDeploymentName, metav1.GetOptions{})
+	if err != nil {
+		impl.logger.Warnw("unable to get dex deployment", "namespace", ns, "name", DexDeploymentName, "err", err)
+	} else if deploy != nil {
+		if strings.EqualFold(deploy.Spec.Template.Labels[AzureWorkloadIdentityUse], "true") {
+			status.PodLabelConfigured = true
+		}
+		for _, c := range deploy.Spec.Template.Spec.Containers {
+			if c.Name == "dex" || strings.Contains(c.Image, "dex") {
+				status.DexImage = c.Image
+				status.DexSupportsClientAssertion = dexImageSupportsClientAssertion(c.Image)
+				break
+			}
+		}
+	}
+
+	status.WorkloadIdentityConfigured = status.ServiceAccountClientIdConfigured &&
+		status.PodLabelConfigured &&
+		status.DexSupportsClientAssertion
+	return status, nil
 }

@@ -3,6 +3,7 @@ package bean
 import (
 	"github.com/devtron-labs/common-lib/utils/k8s"
 	"github.com/devtron-labs/common-lib/utils/k8s/commonBean"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 )
 
 const (
@@ -55,7 +56,7 @@ func (bean *ClusterBean) SetClusterStatus() {
 func (bean ClusterBean) GetClusterConfig() *k8s.ClusterConfig {
 	host := bean.ServerUrl
 	configMap := bean.Config
-	bearerToken := configMap[commonBean.BearerToken]
+	bearerToken := azureAuth.ResolveClusterBearerSentinel(configMap)
 	clusterCfg := &k8s.ClusterConfig{Host: host, BearerToken: bearerToken}
 	clusterCfg.InsecureSkipTLSVerify = bean.InsecureSkipTLSVerify
 	if bean.InsecureSkipTLSVerify == false {

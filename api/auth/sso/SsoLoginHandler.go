@@ -38,6 +38,7 @@ type SsoLoginRestHandler interface {
 	GetAllSSOLoginConfig(w http.ResponseWriter, r *http.Request)
 	GetSSOLoginConfig(w http.ResponseWriter, r *http.Request)
 	GetSSOLoginConfigByName(w http.ResponseWriter, r *http.Request)
+	GetWorkloadIdentityStatus(w http.ResponseWriter, r *http.Request)
 }
 
 type SsoLoginRestHandlerImpl struct {
@@ -189,6 +190,28 @@ func (handler SsoLoginRestHandlerImpl) GetSSOLoginConfigByName(w http.ResponseWr
 	res, err := handler.ssoLoginService.GetByName(name)
 	if err != nil {
 		handler.logger.Errorw("service err, GetSSOLoginConfigByName", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return
+	}
+	common.WriteJsonResp(w, nil, res, http.StatusOK)
+}
+
+func (handler SsoLoginRestHandlerImpl) GetWorkloadIdentityStatus(w http.ResponseWriter, r *http.Request) {
+	userId, err := handler.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+
+	token := r.Header.Get("token")
+	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return
+	}
+
+	res, err := handler.ssoLoginService.GetWorkloadIdentityStatus(r.Context())
+	if err != nil {
+		handler.logger.Errorw("service err, GetWorkloadIdentityStatus", "err", err)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
 		return
 	}

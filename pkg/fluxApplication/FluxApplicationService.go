@@ -18,6 +18,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/appStore/installedApp/repository"
 	"github.com/devtron-labs/devtron/pkg/cluster"
 	"github.com/devtron-labs/devtron/pkg/fluxApplication/bean"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/devtron-labs/devtron/util/sliceUtil"
 	"github.com/gogo/protobuf/proto"
 	"go.opentelemetry.io/otel"
@@ -292,9 +293,14 @@ func (impl *FluxApplicationServiceImpl) listApplications(ctx context.Context, cl
 				"isVirtualCluster", clusterDetail.IsVirtualCluster, "errorInConnecting", clusterDetail.ErrorInConnecting)
 			continue
 		}
+		token, tokenErr := azureAuth.ResolveRuntimeToken(ctx, clusterDetail.Config, impl.logger)
+		if tokenErr != nil {
+			impl.logger.Errorw("error in resolving runtime token for flux app listing", "clusterId", clusterDetail.Id, "err", tokenErr)
+			continue
+		}
 		config := &gRPC.ClusterConfig{
 			ApiServerUrl:          clusterDetail.ServerUrl,
-			Token:                 clusterDetail.Config[commonBean.BearerToken],
+			Token:                 token,
 			ClusterId:             int32(clusterDetail.Id),
 			ClusterName:           clusterDetail.ClusterName,
 			InsecureSkipTLSVerify: clusterDetail.InsecureSkipTLSVerify,

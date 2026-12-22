@@ -125,6 +125,7 @@ components:
       enabled: false
     # Add annotations for devtron serviceAccount. 
     annotations: {}
+    podLabels: {}
     service:
       type: LoadBalancer
       port: 80
@@ -150,17 +151,22 @@ components:
     # Add annotations for ci-runner & cd-runner serviceAccount. 
     annotations: {}
   argocdDexServer:
-    registry: ""
-    image: "dex:v2.30.2"
+    registry: "ghcr.io/dexidp"
+    image: "dex:v2.46.0"
     imagePullPolicy: IfNotPresent
+    podLabels: {}
+    serviceAccount:
+      annotations: {}
     serviceMonitor:
       enabled: false
     initContainer:
+      registry: ""
       authenticator: "authenticator:e414faff-393-13273"
   kubelink:
     registry: ""
     image: "kubelink:5c4c89ba-564-39876"
     imagePullPolicy: IfNotPresent
+    podLabels: {}
     healthPort: 50052
     serviceMonitor:
       enabled: false

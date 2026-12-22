@@ -84,6 +84,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/deployment/gitOps"
 	"github.com/devtron-labs/devtron/pkg/deployment/manifest/deploymentTemplate/read"
 	"github.com/devtron-labs/devtron/pkg/deployment/providerConfig"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/devtron-labs/devtron/pkg/kubernetesResourceAuditLogs"
 	repository2 "github.com/devtron-labs/devtron/pkg/kubernetesResourceAuditLogs/repository"
 	"github.com/devtron-labs/devtron/pkg/overview"
@@ -111,7 +112,7 @@ func InitializeApp() (*App, error) {
 		AuthWireSet,
 		globalConfigAPI.GlobalConfigWireSet,
 		util4.GetRuntimeConfig,
-		util4.NewK8sUtil,
+		azureAuth.NewAzureAwareK8sUtil,
 		externalLink.ExternalLinkWireSet,
 		team.TeamsWireSet,
 		cluster.ClusterWireSetEa,

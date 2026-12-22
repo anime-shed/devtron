@@ -8,6 +8,7 @@ import (
 	bean3 "github.com/devtron-labs/devtron/pkg/attributes/bean"
 	bean2 "github.com/devtron-labs/devtron/pkg/auth/user/bean"
 	"github.com/devtron-labs/devtron/pkg/cluster/bean"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/go-pg/pg"
 	"github.com/tidwall/gjson"
 	"k8s.io/apimachinery/pkg/version"
@@ -130,9 +131,14 @@ func (impl *TelemetryEventClientImpl) GetSummaryDetailsForTelemetry() (cluster [
 
 	for _, clusterDetail := range clusters {
 		req := &gRPC.AppListRequest{}
+		token, tokenErr := azureAuth.ResolveRuntimeToken(context.Background(), clusterDetail.Config, impl.logger)
+		if tokenErr != nil {
+			impl.logger.Warnw("error resolving runtime token for telemetry helm list", "clusterId", clusterDetail.Id, "err", tokenErr)
+			continue
+		}
 		config := &gRPC.ClusterConfig{
 			ApiServerUrl:          clusterDetail.ServerUrl,
-			Token:                 clusterDetail.Config[commonBean.BearerToken],
+			Token:                 token,
 			ClusterId:             int32(clusterDetail.Id),
 			ClusterName:           clusterDetail.ClusterName,
 			InsecureSkipTLSVerify: clusterDetail.InsecureSkipTLSVerify,

@@ -127,6 +127,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/attributes"
 	"github.com/devtron-labs/devtron/pkg/build"
 	"github.com/devtron-labs/devtron/pkg/build/artifacts/imageTagging"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	pipeline6 "github.com/devtron-labs/devtron/pkg/build/pipeline"
 	repository11 "github.com/devtron-labs/devtron/pkg/bulkAction/repository"
 	"github.com/devtron-labs/devtron/pkg/bulkAction/service"
@@ -195,7 +196,7 @@ func InitializeApp() (*App, error) {
 		AuthWireSet,
 		globalConfig.GlobalConfigWireSet,
 		util4.GetRuntimeConfig,
-		util4.NewK8sUtil,
+		azureAuth.NewAzureAwareK8sUtil,
 		wire.Bind(new(util4.K8sService), new(*util4.K8sServiceImpl)),
 		user.UserWireSet,
 		sso.SsoConfigWireSet,

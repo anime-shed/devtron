@@ -34,9 +34,11 @@ import (
 	"github.com/devtron-labs/devtron/pkg/genericNotes"
 	"github.com/devtron-labs/devtron/pkg/genericNotes/repository"
 
+	"github.com/devtron-labs/common-lib/utils/k8s/commonBean"
 	"github.com/devtron-labs/devtron/api/restHandler/common"
 	"github.com/devtron-labs/devtron/pkg/cluster"
 	delete2 "github.com/devtron-labs/devtron/pkg/delete"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	util2 "github.com/devtron-labs/devtron/util"
 	"github.com/go-pg/pg"
 	"github.com/gorilla/mux"
@@ -62,6 +64,9 @@ type ClusterRestHandler interface {
 	GetAllClusterNamespaces(w http.ResponseWriter, r *http.Request)
 	FindAllForClusterPermission(w http.ResponseWriter, r *http.Request)
 	FindByIds(w http.ResponseWriter, r *http.Request)
+	ListAzureSubscriptions(w http.ResponseWriter, r *http.Request)
+	DiscoverAzureAKSClusters(w http.ResponseWriter, r *http.Request)
+	ImportAzureAKSClusters(w http.ResponseWriter, r *http.Request)
 }
 
 type ClusterRestHandlerImpl struct {
@@ -787,4 +792,228 @@ func (impl ClusterRestHandlerImpl) FindAllForClusterPermission(w http.ResponseWr
 		}
 	}
 	common.WriteJsonResp(w, err, clusterList, http.StatusOK)
+}
+
+type AzureAKSImportItem struct {
+	SubscriptionId        string `json:"subscriptionId"`
+	ResourceGroup         string `json:"resourceGroup"`
+	AksClusterName        string `json:"aksClusterName"`
+	DevtronClusterName    string `json:"devtronClusterName"`
+	ExistingClusterId     int    `json:"existingClusterId,omitempty"`
+	IsProd                bool   `json:"isProd"`
+	InsecureSkipTlsVerify bool   `json:"insecureSkipTlsVerify"`
+}
+
+type AzureAKSImportRequest struct {
+	AuthType string               `json:"authType"`
+	ClientId string               `json:"clientId,omitempty"`
+	TenantId string               `json:"tenantId,omitempty"`
+	Clusters []AzureAKSImportItem `json:"clusters"`
+}
+
+type AzureAKSImportResultItem struct {
+	AksClusterName     string `json:"aksClusterName"`
+	DevtronClusterName string `json:"devtronClusterName"`
+	ClusterId          int    `json:"clusterId,omitempty"`
+	Action             string `json:"action"` // imported | migrated | failed
+	Error              string `json:"error,omitempty"`
+}
+
+func normalizeClusterServerUrlForMatch(raw string) string {
+	s := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	s = strings.TrimSuffix(s, ":443")
+	return s
+}
+
+func (impl ClusterRestHandlerImpl) ListAzureSubscriptions(w http.ResponseWriter, r *http.Request) {
+	userId, err := impl.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+	token := r.Header.Get("token")
+	if ok := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionGet, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return
+	}
+	q := r.URL.Query()
+	client := azureAuth.NewAKSDiscoveryClient(impl.logger, nil)
+	resp, err := client.ListSubscriptions(r.Context(), q.Get("authType"), q.Get("clientId"), q.Get("tenantId"))
+	if err != nil {
+		impl.logger.Errorw("error listing Azure subscriptions", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return
+	}
+	common.WriteJsonResp(w, nil, resp, http.StatusOK)
+}
+
+func (impl ClusterRestHandlerImpl) DiscoverAzureAKSClusters(w http.ResponseWriter, r *http.Request) {
+	userId, err := impl.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+	token := r.Header.Get("token")
+	if ok := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionGet, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return
+	}
+	q := r.URL.Query()
+	client := azureAuth.NewAKSDiscoveryClient(impl.logger, nil)
+	discovered, err := client.DiscoverAKSClusters(r.Context(), q.Get("subscriptionId"), q.Get("authType"), q.Get("clientId"), q.Get("tenantId"))
+	if err != nil {
+		impl.logger.Errorw("error discovering Azure AKS clusters", "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return
+	}
+
+	existingClusters, err := impl.clusterService.FindAll()
+	if err != nil {
+		impl.logger.Warnw("unable to load existing Devtron clusters for AKS cross-reference", "err", err)
+	} else {
+		byServerUrl := make(map[string]*bean2.ClusterBean, len(existingClusters))
+		byName := make(map[string]*bean2.ClusterBean, len(existingClusters))
+		for _, c := range existingClusters {
+			if c == nil || c.IsVirtualCluster {
+				continue
+			}
+			byServerUrl[normalizeClusterServerUrlForMatch(c.ServerUrl)] = c
+			byName[strings.ToLower(strings.TrimSpace(c.ClusterName))] = c
+		}
+		for i := range discovered {
+			match := byServerUrl[normalizeClusterServerUrlForMatch(discovered[i].ServerUrl)]
+			if match == nil {
+				match = byName[strings.ToLower(strings.TrimSpace(discovered[i].Name))]
+			}
+			if match != nil {
+				discovered[i].ExistingClusterId = match.Id
+				discovered[i].ExistingClusterName = match.ClusterName
+				discovered[i].ExistingErrorInConnecting = match.ErrorInConnecting
+				if azureAuth.IsAzureAuthConfig(match.Config) {
+					discovered[i].ExistingAuthType = match.Config[azureAuth.AuthTypeKey]
+				} else if match.Id == bean2.DefaultClusterId {
+					discovered[i].ExistingAuthType = "in_cluster"
+				} else {
+					discovered[i].ExistingAuthType = "static"
+				}
+			}
+		}
+	}
+
+	common.WriteJsonResp(w, nil, discovered, http.StatusOK)
+}
+
+func (impl ClusterRestHandlerImpl) ImportAzureAKSClusters(w http.ResponseWriter, r *http.Request) {
+	userId, err := impl.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+	token := r.Header.Get("token")
+	if ok := impl.enforcer.Enforce(token, casbin.ResourceCluster, casbin.ActionCreate, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return
+	}
+
+	var req AzureAKSImportRequest
+	if err = json.NewDecoder(r.Body).Decode(&req); err != nil {
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+	if len(req.Clusters) == 0 {
+		common.WriteJsonResp(w, errors.New("no clusters selected for import"), nil, http.StatusBadRequest)
+		return
+	}
+	authType := strings.TrimSpace(req.AuthType)
+	if !azureAuth.IsAzureAuthType(authType) {
+		authType = azureAuth.AuthTypeWorkloadIdentity
+	}
+
+	ctx := r.Context()
+	if util2.IsBaseStack() {
+		ctx = context.WithValue(ctx, "token", token)
+	}
+
+	client := azureAuth.NewAKSDiscoveryClient(impl.logger, nil)
+	results := make([]AzureAKSImportResultItem, 0, len(req.Clusters))
+
+	for _, item := range req.Clusters {
+		resItem := AzureAKSImportResultItem{
+			AksClusterName:     item.AksClusterName,
+			DevtronClusterName: strings.TrimSpace(item.DevtronClusterName),
+		}
+		if resItem.DevtronClusterName == "" {
+			resItem.DevtronClusterName = strings.ToLower(strings.TrimSpace(item.AksClusterName))
+		}
+
+		ep, epErr := client.GetAKSClusterEndpointInfo(ctx, item.SubscriptionId, item.ResourceGroup, item.AksClusterName, authType, req.ClientId, req.TenantId)
+		if epErr != nil {
+			resItem.Action = "failed"
+			resItem.Error = epErr.Error()
+			results = append(results, resItem)
+			continue
+		}
+
+		cfg := map[string]string{
+			azureAuth.AuthTypeKey:            authType,
+			azureAuth.AzureSubscriptionIdKey: strings.TrimSpace(item.SubscriptionId),
+			azureAuth.AzureResourceGroupKey:  strings.TrimSpace(item.ResourceGroup),
+			azureAuth.AzureClusterNameKey:    strings.TrimSpace(item.AksClusterName),
+		}
+		if strings.TrimSpace(req.ClientId) != "" {
+			cfg[azureAuth.AzureClientIdKey] = strings.TrimSpace(req.ClientId)
+		}
+		if strings.TrimSpace(req.TenantId) != "" {
+			cfg[azureAuth.AzureTenantIdKey] = strings.TrimSpace(req.TenantId)
+		}
+		insecureSkip := item.InsecureSkipTlsVerify
+		if ep.CAData != "" && !insecureSkip {
+			cfg[commonBean.CertificateAuthorityData] = ep.CAData
+		} else if ep.CAData == "" {
+			insecureSkip = true
+		}
+
+		if item.ExistingClusterId > 0 {
+			existing, findErr := impl.clusterService.FindById(item.ExistingClusterId)
+			if findErr != nil {
+				resItem.Action = "failed"
+				resItem.Error = findErr.Error()
+				results = append(results, resItem)
+				continue
+			}
+			existing.ServerUrl = ep.ServerUrl
+			existing.InsecureSkipTLSVerify = insecureSkip
+			existing.Config = cfg
+			existing.Active = true
+			resItem.DevtronClusterName = existing.ClusterName
+			updated, updErr := impl.clusterService.Update(ctx, existing, userId)
+			if updErr != nil {
+				resItem.Action = "failed"
+				resItem.Error = updErr.Error()
+			} else {
+				resItem.Action = "migrated"
+				resItem.ClusterId = updated.Id
+			}
+		} else {
+			newBean := &bean2.ClusterBean{
+				ClusterName:           resItem.DevtronClusterName,
+				ServerUrl:             ep.ServerUrl,
+				Active:                true,
+				Config:                cfg,
+				InsecureSkipTLSVerify: insecureSkip,
+				IsProd:                item.IsProd,
+			}
+			saved, saveErr := impl.clusterService.Save(ctx, newBean, userId)
+			if saveErr != nil {
+				resItem.Action = "failed"
+				resItem.Error = saveErr.Error()
+			} else {
+				resItem.Action = "imported"
+				resItem.ClusterId = saved.Id
+			}
+		}
+		results = append(results, resItem)
+	}
+
+	common.WriteJsonResp(w, nil, results, http.StatusOK)
 }

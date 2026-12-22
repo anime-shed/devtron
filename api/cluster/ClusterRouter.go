@@ -97,4 +97,16 @@ func (impl ClusterRouterImpl) InitClusterRouter(clusterRouter *mux.Router) {
 	clusterRouter.Path("/description").
 		Methods("PUT").
 		HandlerFunc(impl.clusterRestHandler.UpdateClusterDescription)
+
+	clusterRouter.Path("/azure/subscriptions").
+		Methods("GET").
+		HandlerFunc(impl.clusterRestHandler.ListAzureSubscriptions)
+
+	clusterRouter.Path("/azure/aks/discover").
+		Methods("GET").
+		HandlerFunc(impl.clusterRestHandler.DiscoverAzureAKSClusters)
+
+	clusterRouter.Path("/azure/aks/import").
+		Methods("POST").
+		HandlerFunc(impl.clusterRestHandler.ImportAzureAKSClusters)
 }

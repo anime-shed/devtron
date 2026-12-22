@@ -42,6 +42,8 @@ func (router SsoLoginRouterImpl) InitSsoLoginRouter(userAuthRouter *mux.Router) 
 		HandlerFunc(router.handler.UpdateSSOLoginConfig).Methods("PUT")
 	userAuthRouter.Path("/list").
 		HandlerFunc(router.handler.GetAllSSOLoginConfig).Methods("GET")
+	userAuthRouter.Path("/workload-identity-status").
+		HandlerFunc(router.handler.GetWorkloadIdentityStatus).Methods("GET")
 	userAuthRouter.Path("/{id}").
 		HandlerFunc(router.handler.GetSSOLoginConfig).Methods("GET")
 	userAuthRouter.Path("").Methods("GET").

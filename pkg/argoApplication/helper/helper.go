@@ -1,11 +1,13 @@
 package helper
 
 import (
+	"context"
 	"fmt"
 	"github.com/devtron-labs/common-lib/utils/k8s/commonBean"
 	"github.com/devtron-labs/devtron/api/helm-app/gRPC"
 	"github.com/devtron-labs/devtron/pkg/argoApplication/bean"
 	"github.com/devtron-labs/devtron/pkg/cluster/repository"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"strconv"
 	"strings"
 )
@@ -30,9 +32,13 @@ func DecodeExternalArgoAppId(appId string) (*bean.ArgoAppIdentifier, error) {
 }
 
 func ConvertClusterBeanToGrpcConfig(cluster repository.Cluster) *gRPC.ClusterConfig {
+	token, err := azureAuth.ResolveRuntimeToken(context.Background(), cluster.Config, nil)
+	if err != nil {
+		token = cluster.Config[commonBean.BearerToken]
+	}
 	config := &gRPC.ClusterConfig{
 		ApiServerUrl:          cluster.ServerUrl,
-		Token:                 cluster.Config[commonBean.BearerToken],
+		Token:                 token,
 		ClusterId:             int32(cluster.Id),
 		ClusterName:           cluster.ClusterName,
 		InsecureSkipTLSVerify: cluster.InsecureSkipTlsVerify,

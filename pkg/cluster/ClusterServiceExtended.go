@@ -28,6 +28,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/cluster/bean"
 	"github.com/devtron-labs/devtron/pkg/cluster/environment/repository"
 	"github.com/devtron-labs/devtron/pkg/deployment/gitOps/config"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 
 	cluster3 "github.com/argoproj/argo-cd/v3/pkg/apiclient/cluster"
 	"github.com/devtron-labs/devtron/client/grafana"
@@ -71,7 +72,7 @@ func (impl *ClusterServiceImplExtended) FindAllWithoutConfig() ([]*bean.ClusterB
 		return nil, err
 	}
 	for _, bean := range beans {
-		bean.Config = map[string]string{commonBean.BearerToken: ""}
+		bean.Config = azureAuth.SanitizedClusterConfig(bean.Config)
 	}
 	return beans, nil
 }

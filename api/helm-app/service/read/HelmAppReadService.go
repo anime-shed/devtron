@@ -1,9 +1,11 @@
 package read
 
 import (
+	"context"
 	"github.com/devtron-labs/common-lib/utils/k8s/commonBean"
 	"github.com/devtron-labs/devtron/api/helm-app/gRPC"
 	"github.com/devtron-labs/devtron/pkg/cluster/read"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"go.uber.org/zap"
 )
 
@@ -31,9 +33,14 @@ func (impl *HelmAppReadServiceImpl) GetClusterConf(clusterId int) (*gRPC.Cluster
 		impl.logger.Errorw("error in fetching cluster detail", "err", err)
 		return nil, err
 	}
+	token, err := azureAuth.ResolveRuntimeToken(context.Background(), cluster.Config, impl.logger)
+	if err != nil {
+		impl.logger.Errorw("error in resolving runtime token for cluster", "clusterId", clusterId, "err", err)
+		return nil, err
+	}
 	config := &gRPC.ClusterConfig{
 		ApiServerUrl:          cluster.ServerUrl,
-		Token:                 cluster.Config[commonBean.BearerToken],
+		Token:                 token,
 		ClusterId:             int32(cluster.Id),
 		ClusterName:           cluster.ClusterName,
 		InsecureSkipTLSVerify: cluster.InsecureSkipTLSVerify,

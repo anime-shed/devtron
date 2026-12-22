@@ -47,6 +47,7 @@ import (
 	"github.com/devtron-labs/devtron/pkg/auth/user"
 	repository3 "github.com/devtron-labs/devtron/pkg/auth/user/repository"
 	util3 "github.com/devtron-labs/devtron/pkg/auth/user/util"
+	"github.com/devtron-labs/devtron/pkg/k8s/azureAuth"
 	"github.com/devtron-labs/devtron/pkg/k8s/informer"
 	customErr "github.com/juju/errors"
 	k8sError "k8s.io/apimachinery/pkg/api/errors"
@@ -198,6 +199,7 @@ func (impl *ClusterServiceImpl) getAndUpdateClusterConnectionStatus() {
 }
 
 func (impl *ClusterServiceImpl) Save(parent context.Context, bean *bean.ClusterBean, userId int32) (*bean.ClusterBean, error) {
+	azureAuth.ScrubStaticSecretsForAzureAuth(bean.Config)
 	//validating config
 
 	err := impl.CheckIfConfigIsValid(bean)
@@ -292,7 +294,7 @@ func (impl *ClusterServiceImpl) FindAllWithoutConfig() ([]*bean.ClusterBean, err
 		return nil, err
 	}
 	for _, model := range models {
-		model.Config = map[string]string{commonBean.BearerToken: ""}
+		model.Config = azureAuth.SanitizedClusterConfig(model.Config)
 	}
 	return models, nil
 }
@@ -351,8 +353,8 @@ func (impl *ClusterServiceImpl) FindByIdWithoutConfig(id int) (*bean.ClusterBean
 	if err != nil {
 		return nil, err
 	}
-	//empty bearer token as it will be hidden for user
-	model.Config = map[string]string{commonBean.BearerToken: ""}
+	//empty bearer token as it will be hidden for user, preserving non-secret Azure identity metadata
+	model.Config = azureAuth.SanitizedClusterConfig(model.Config)
 	return model, nil
 }
 
@@ -378,8 +380,8 @@ func (impl *ClusterServiceImpl) FindByIdsWithoutConfig(ids []int) ([]*bean.Clust
 	var beans []*bean.ClusterBean
 	for _, model := range models {
 		bean := adapter.GetClusterBean(model)
-		//empty bearer token as it will be hidden for user
-		bean.Config = map[string]string{commonBean.BearerToken: ""}
+		//empty bearer token as it will be hidden for user, preserving non-secret Azure identity metadata
+		bean.Config = azureAuth.SanitizedClusterConfig(bean.Config)
 		beans = append(beans, &bean)
 	}
 	return beans, nil
@@ -408,31 +410,39 @@ func (impl *ClusterServiceImpl) Update(ctx context.Context, bean *bean.ClusterBe
 	}
 
 	// check whether config modified or not, if yes create informer with updated config
+	if bean.Config == nil {
+		bean.Config = make(map[string]string)
+	}
 	dbConfigBearerToken := model.Config[commonBean.BearerToken]
 	requestConfigBearerToken := bean.Config[commonBean.BearerToken]
-	if len(requestConfigBearerToken) == 0 {
-		bean.Config[commonBean.BearerToken] = model.Config[commonBean.BearerToken]
-	}
-
 	dbConfigTlsKey := model.Config[commonBean.TlsKey]
 	requestConfigTlsKey := bean.Config[commonBean.TlsKey]
-	if len(requestConfigTlsKey) == 0 {
-		bean.Config[commonBean.TlsKey] = model.Config[commonBean.TlsKey]
-	}
-
 	dbConfigCertData := model.Config[commonBean.CertData]
 	requestConfigCertData := bean.Config[commonBean.CertData]
-	if len(requestConfigCertData) == 0 {
-		bean.Config[commonBean.CertData] = model.Config[commonBean.CertData]
-	}
-
 	dbConfigCAData := model.Config[commonBean.CertificateAuthorityData]
 	requestConfigCAData := bean.Config[commonBean.CertificateAuthorityData]
+
+	if azureAuth.IsAzureAuthConfig(bean.Config) {
+		// Switching to or updating Azure Workload/Managed Identity purges static user credentials.
+		azureAuth.ScrubStaticSecretsForAzureAuth(bean.Config)
+	} else {
+		if len(requestConfigBearerToken) == 0 {
+			bean.Config[commonBean.BearerToken] = model.Config[commonBean.BearerToken]
+		}
+		if len(requestConfigTlsKey) == 0 {
+			bean.Config[commonBean.TlsKey] = model.Config[commonBean.TlsKey]
+		}
+		if len(requestConfigCertData) == 0 {
+			bean.Config[commonBean.CertData] = model.Config[commonBean.CertData]
+		}
+	}
+
 	if len(requestConfigCAData) == 0 {
 		bean.Config[commonBean.CertificateAuthorityData] = model.Config[commonBean.CertificateAuthorityData]
 	}
 
-	if bean.ServerUrl != model.ServerUrl || bean.InsecureSkipTLSVerify != model.InsecureSkipTlsVerify || dbConfigBearerToken != requestConfigBearerToken || dbConfigTlsKey != requestConfigTlsKey || dbConfigCertData != requestConfigCertData || dbConfigCAData != requestConfigCAData {
+	authChanged := azureAuth.ConfigAuthChanged(model.Config, bean.Config)
+	if authChanged || bean.ServerUrl != model.ServerUrl || bean.InsecureSkipTLSVerify != model.InsecureSkipTlsVerify || dbConfigBearerToken != requestConfigBearerToken || dbConfigTlsKey != requestConfigTlsKey || dbConfigCertData != requestConfigCertData || dbConfigCAData != requestConfigCAData {
 		if bean.ClusterName == clusterBean.DefaultCluster {
 			impl.logger.Errorw("default_cluster is reserved by the system and cannot be updated, default_cluster", "name", bean.ClusterName)
 			errMsg := fmt.Sprintf("default_cluster is reserved by the system and cannot be updated")
@@ -541,7 +551,7 @@ func (impl *ClusterServiceImpl) upsertClusterConfigMap(bean *bean.ClusterBean, d
 }
 
 func (impl *ClusterServiceImpl) SyncNsInformer(bean *bean.ClusterBean) {
-	requestConfig := bean.Config[commonBean.BearerToken]
+	requestConfig := azureAuth.ResolveClusterBearerSentinel(bean.Config)
 	//before creating new informer for cluster, close existing one
 	impl.K8sInformerFactory.CleanNamespaceInformer(bean.ClusterName)
 	//create new informer for cluster with new config
@@ -601,7 +611,7 @@ func (impl *ClusterServiceImpl) buildInformer() {
 	var clusterInfo []*bean2.ClusterInfo
 	for _, model := range models {
 		if !model.IsVirtualCluster {
-			bearerToken := model.Config[commonBean.BearerToken]
+			bearerToken := azureAuth.ResolveClusterBearerSentinel(model.Config)
 			clusterInfo = append(clusterInfo, &bean2.ClusterInfo{
 				ClusterId:             model.Id,
 				ClusterName:           model.ClusterName,

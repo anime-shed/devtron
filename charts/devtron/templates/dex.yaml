@@ -58,6 +58,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: argocd-dex-server
+        {{- with .podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
     spec:
       {{- include "common.schedulerConfig" (dict "nodeSelector" $.Values.components.argocdDexServer.nodeSelector "tolerations" $.Values.components.argocdDexServer.tolerations "imagePullSecrets" $.Values.components.argocdDexServer.imagePullSecrets "global" $.Values.global) | indent 6 }}
       affinity:
@@ -104,7 +107,7 @@ spec:
         - -n
         - /authenticator
         - /shared
-        image: {{ include "common.image" (dict "component" $.Values.components.argocdDexServer "global" $.Values.global  "extraImage" $.Values.components.argocdDexServer.initContainer.authenticator) }}
+        image: {{ include "common.image" (dict "component" $.Values.components.argocdDexServer.initContainer "global" $.Values.global "extraImage" $.Values.components.argocdDexServer.initContainer.authenticator) }}
         imagePullPolicy: IfNotPresent
         name: copyutil
         {{- if and $.Values.global $.Values.global.containerSecurityContext }}
@@ -140,6 +143,11 @@ metadata:
     "meta.helm.sh/release-namespace": {{ $.Release.Namespace }}
     {{- if and ($argocdEnabled.enabled) ($.Release.IsInstall) }}
     "helm.sh/hook": pre-install
+    {{- end }}
+    {{- with .serviceAccount }}
+    {{- with .annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
     {{- end }}
   name: argocd-dex-server
 ---
