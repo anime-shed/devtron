@@ -1021,6 +1021,13 @@ func (impl *UserServiceImpl) GetByIdWithoutGroupClaims(id int32) (*userBean.User
 	}
 
 	isSuperAdmin, isSuperReadOnly, roleFilters, filterGroups, userRoleGroups := impl.getUserMetadata(model)
+	var lastLoginTime time.Time
+	userAudit, err := impl.userAuditService.GetLatestByUserId(model.Id)
+	if err != nil {
+		impl.logger.Warnw("error while fetching latest user audit in GetByIdWithoutGroupClaims", "userId", model.Id, "error", err)
+	} else if userAudit != nil {
+		lastLoginTime = userAudit.UpdatedOn
+	}
 	for index, roleFilter := range roleFilters {
 		if roleFilter.Entity == "" {
 			roleFilters[index].Entity = userBean.ENTITY_APPS
@@ -1037,6 +1044,7 @@ func (impl *UserServiceImpl) GetByIdWithoutGroupClaims(id int32) (*userBean.User
 		SuperAdmin:    isSuperAdmin,
 		SuperReadOnly: isSuperReadOnly,
 		UserRoleGroup: userRoleGroups,
+		LastLoginTime: lastLoginTime,
 	}
 
 	return response, nil
